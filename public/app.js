@@ -126,11 +126,17 @@
       document.getElementById("demo-controls").style.display = "none";
     } else {
       setupDemoControls();
+      if ($demoHarvestsSlider && params.has("harvests")) {
+        $demoHarvestsSlider.value = Number(params.get("harvests")) || 0;
+        demoHarvests = Number($demoHarvestsSlider.value);
+        $demoHarvestsCount.textContent = demoHarvests;
+      }
     }
 
     paintIcons();
     buildStageSelector();
-    fetchAndRender(0);
+    const previewStage = Number(params.get("stage"));
+    fetchAndRender(!isRealMode && Number.isInteger(previewStage) && window.AlmondTree?.stages[previewStage] ? previewStage : 0);
     setupHarvestButton();
   }
 
@@ -360,6 +366,10 @@
       sproutFrom: growthFor(replay.fromPoints),
       fromStreak: reduceMotion ? data.streak : fromStreak,
     });
+    if (!reduceMotion && forest3d.data === data && !forest3d.arranging) {
+      forest3d.replayStart = { from: growthFor(replay.fromPoints) / stages.length, time: performance.now() };
+      window.Forest3D?.replayGrowth(forest3dStage, forest3d.replayStart);
+    }
     sizeCurrentTree(data.stage.index);
 
     // Labels start where they were — same task as the final render that
@@ -452,7 +462,7 @@
   function setStageText(data) {
     const stageData = window.AlmondTree && window.AlmondTree.stages[data.stage.index];
     $stageName.textContent = data.stage.name;
-    $stageDescription.textContent = stageData ? stageData.description : "";
+    $stageDescription.textContent = stageData ? `Growth stage ${data.stage.index + 1} of ${window.AlmondTree.stages.length}` : "";
   }
 
   // `opts.sproutFrom`: growth at the last visit — see playGrowthReplay.
@@ -564,13 +574,13 @@
     const state = data.streakState || (streak > 0 ? "lit" : "none");
     let html;
     if (state === "waiting" && streak > 0) {
-      html = `<strong>Keep your lights glowing</strong> — read today's email to make it a ${streak + 1}-day streak`;
+      html = `<strong>Keep your streak going</strong> — click a link in today's email to make it a ${streak + 1}-day streak`;
     } else if (state === "broken") {
-      html = `<strong>Your fireflies flew off</strong> — read today's email to light the first one again`;
+      html = `<strong>Your streak ended.</strong> Click a link in today’s email to start a new one.`;
     } else if (streak > 0) {
-      html = `<strong>${streak}-day streak</strong> · a firefly a day, a lantern a week`;
+      html = `<strong>${streak}-day streak</strong> · Click a newsletter link tomorrow to keep it going.`;
     } else {
-      html = `Read today's email to light your first firefly`;
+      html = `Click a link in today's email to start a streak.`;
     }
     $streakHint.innerHTML = `<span class="streak-hint-dot" aria-hidden="true"></span><span>${html}</span>`;
     $streakHint.classList.toggle("is-waiting", state === "waiting" || state === "broken");
@@ -628,6 +638,16 @@
     animateValue($longestValue,  data.longestStreak);
     animateValue($harvestsValue, data.totalHarvests || 0);
 
+    // A reader who hasn't opened or clicked anything yet would see six zeros.
+    // Show them what the garden is and how it grows instead.
+    const isNewReader = !data.points && !data.totalOpens && !data.totalClicks && !data.totalHarvests;
+    const $welcome = document.getElementById("welcome-card");
+    const $statsGrid = document.querySelector(".stats-grid");
+    if ($welcome && $statsGrid) {
+      $welcome.hidden = !isNewReader;
+      $statsGrid.hidden = isNewReader;
+    }
+
     if (data.streak >= 3) {
       $statStreak.classList.add("streak-active");
     } else {
@@ -667,16 +687,21 @@
       const nextNeed   = currentNeed + data.nextStage.pointsNeeded + (data.points - currentNeed);
       const stageRange = nextNeed - currentNeed;
       const progress   = stageRange > 0 ? ((data.points - currentNeed) / stageRange) * 100 : 0;
-      $progressCurrent.textContent = stage.name;
+      $progressCurrent.textContent = document.querySelector(".stats-grid + .stage-banner") ? "Next stage" : stage.name;
       $progressNext.textContent    = `→ ${data.nextStage.name}`;
       $progressFill.style.width    = `${Math.min(100, Math.max(2, progress))}%`;
-      $progressPoints.innerHTML    = `<strong>${data.points}</strong> pts — ${data.nextStage.pointsNeeded} to next stage`;
+      const stages     = window.AlmondTree ? window.AlmondTree.stages : null;
+      const toFull     = stages ? stages[stages.length - 1].need - data.points : 0;
+      // The next stage is only one of 14 steps: also say how far the real goal
+      // (a fully grown tree to harvest) is, so the reader can see the finish line.
+      $progressPoints.innerHTML    = `<strong>${data.points.toLocaleString()}</strong> pts · ${data.nextStage.pointsNeeded.toLocaleString()} to the next stage` +
+        (toFull > data.nextStage.pointsNeeded ? ` · ${toFull.toLocaleString()} to a fully grown tree` : "");
       $progressSection.classList.remove("maxed");
     } else {
       $progressCurrent.textContent = stage.name;
-      $progressNext.textContent    = "✦ Max Stage — Ready to Harvest!";
+      $progressNext.textContent    = "Ready to harvest";
       $progressFill.style.width    = "100%";
-      $progressPoints.innerHTML    = `<strong>${data.points}</strong> pts — 🏅 Fully grown!`;
+      $progressPoints.innerHTML    = `<strong>${data.points.toLocaleString()}</strong> pts · fully grown`;
       $progressSection.classList.add("maxed");
     }
   }
@@ -684,7 +709,7 @@
   // ── Rewards ──
   function renderRewards(rewards) {
     if (!rewards || rewards.length === 0) {
-      $rewardsGrid.innerHTML = '<p class="rewards-empty">Click newsletter links to discover rewards!</p>';
+      $rewardsGrid.innerHTML = '<p class="rewards-empty">Your first item will appear here.</p>';
       $rewardsCount.textContent = "";
       return;
     }
@@ -872,7 +897,7 @@
     $treeContainer.style.height = `${height.toFixed(0)}px`;
     $treeContainer.style.bottom = L.treeBottom != null ? `${L.treeBottom.toFixed(0)}px` : "";
     fitTreeToBox($treeContainer, stageIndex);
-    L.scene.style.height = `${sceneHeightFor(stageIndex)}px`;
+    L.scene.style.height = `${L.scene.classList.contains("is-arranging") ? L.forestTop : sceneHeightFor(stageIndex)}px`;
     return { xPercent, width, height };
   }
 
@@ -905,6 +930,7 @@
       return;
     }
 
+    $gardenBackdrop.classList.remove("editing");
     $gardenBackdrop.innerHTML = "";
     if ($gardenCritters) {
       $gardenCritters.innerHTML = "";
@@ -1094,9 +1120,9 @@
 
   // ── 3D forest ──
   // Harvested trees stand on hex tiles, modelled in Blender (see
-  // forest3d/forest3d.js). The tree you're growing stays this 2D drawing,
-  // stood on the centre hex, so smooth growth, the growth replay and the
-  // streak lights are unchanged. Falls back to the 2D forest if WebGL or the
+  // forest3d/forest3d.js). Keep the seed and sapling artwork, then grow
+  // the same model that will join the forest at harvest. Streak lights
+  // stay in the overlay. Falls back to the 2D forest if WebGL or the
   // model isn't available.
   // The 3D forest is the default; ?forest=2d shows the 2D one. Phones that
   // can't draw 3D fall back to 2D by themselves (forest3dFailed).
@@ -1132,10 +1158,15 @@
 
     const scene = document.createElement("div");
     scene.className = "grove-scene is-3d";
-    $gardenBackdrop.appendChild(scene);
+    const viewport = document.createElement("div");
+    viewport.className = "forest-viewport";
+    viewport.appendChild(scene);
+    $gardenBackdrop.appendChild(viewport);
+    $gardenBackdrop.classList.remove("editing");
 
     const containerWidth = $gardenBackdrop.clientWidth || 380;
-    const canvasHeight = Math.round(Math.min(420, Math.max(240, containerWidth * 0.72)));
+    const canvasHeight = Math.round(Math.min(490, Math.max(300, window.innerHeight * 0.62),
+      Math.max(290, containerWidth * (totalHarvests ? 0.92 : 0.72))));
     forest3dStage ??= document.createElement("div");
     forest3dStage.className = "grove-3d";
     forest3dStage.style.height = `${canvasHeight}px`;
@@ -1160,7 +1191,7 @@
     controls.className = "forest-arrange";
     $gardenBackdrop.appendChild(controls);
 
-    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, scene, controls, selected: null });
+    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, zoom: 1, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
     drawForest3D().catch((err) => {
       console.error("3D forest unavailable, showing the 2D forest:", err);
       forest3dFailed = true;
@@ -1171,9 +1202,9 @@
   // Every harvested tree owns a hex the reader can move (hex-layout.js has
   // the rules; the server saves each move). Arranging: tap a tree to pick it
   // up, then tap a light spot — or another tree to swap the two.
-  // In "water" mode a tap on a light spot adds water there and a tap on water
-  // takes it away; the water tiles join into a river by themselves.
-  const forest3d = { data: null, layout: null, canvasHeight: 0, scene: null, controls: null, arranging: false, mode: "trees", selected: null, busy: false, hint: "" };
+  // With no selection, blue targets add water. Selecting a tree replaces
+  // them with its valid destinations. Water removal always needs a second tap.
+  const forest3d = { data: null, layout: null, canvasHeight: 0, scene: null, controls: null, arranging: false, selected: null, busy: false, hint: "" };
   const demoCells = new Map(); // demo page only: moves kept in memory, harvestNumber → { q, r }
   let demoWater = [];          // demo page only: water tiles kept in memory
 
@@ -1204,10 +1235,11 @@
     const s = forest3d;
     const trees = forestTrees(s.data);
     const water = forestWater(s.data);
-    const waterMode = s.arranging && s.mode === "water";
-    const targets = waterMode ? window.HexLayout.waterTargets(trees, water)
+    const waterMode = s.arranging && s.selected == null;
+    const waterSpaces = s.arranging ? window.HexLayout.waterTargets(trees, water) : [];
+    const targets = waterMode ? waterSpaces
       : s.arranging && s.selected != null ? window.HexLayout.emptyTargets(trees, s.selected, water) : [];
-    renderArrangeControls(trees.length);
+    renderArrangeControls(trees, water, targets);
     const layout = s.layout;
     return loadForest3D().then((F) => {
       if (!F) throw new Error("WebGL not available");
@@ -1216,80 +1248,149 @@
         plots: nextPlots(trees, 4 - trees.length, water),
         water,
         arranging: s.arranging,
+        growth: growthFor(s.data.points) / window.AlmondTree.stages.length,
+        growingTree: trees.length && s.data.stage.index >= 3
+          ? { num: currentTreeNumber(s.data), look: treeLook(currentTreeNumber(s.data)) } : null,
+        replayStart: s.replayStart,
         selected: s.selected,
         targets,
+        frameCells: waterSpaces,
+        pendingWater: s.pending,
         targetStyle: waterMode ? "water" : "tree",
         onPick: pickInForest,
         onAnchor: ({ x, y, hexWidth }) => {
           if (currentTreeLayout !== layout) return; // a newer render owns the scene now
           layout.baseCenterPx = x;
           layout.treeBottom = s.canvasHeight - y;
-          layout.frontWidth = Math.max(64, Math.min(110, hexWidth * 0.8));
+          layout.containerWidth = s.scene.clientWidth;
+          layout.frontWidth = trees.length ? hexWidth * 0.54 : Math.min(110, hexWidth * 0.8);
           sizeCurrentTree(layout.lastStage ?? s.data.stage.index);
         },
       });
     });
   }
 
-  function renderArrangeControls(treeCount) {
+  function setForestZoom(zoom) {
+    const s = forest3d, box = s.viewport;
+    const ratio = zoom / s.zoom;
+    const x = (box.scrollLeft + box.clientWidth / 2) * ratio;
+    const y = (box.scrollTop + box.clientHeight / 2) * ratio;
+    s.zoom = zoom;
+    s.scene.style.width = `${zoom * 100}%`;
+    const height = s.arranging ? Math.min(s.baseHeight, Math.max(220, window.innerHeight - 205)) : s.baseHeight;
+    box.style.height = s.arranging ? height + "px" : "";
+    s.layout.forestTop = s.canvasHeight = Math.round(height * zoom);
+    forest3dStage.style.height = `${s.canvasHeight}px`;
+    sizeCurrentTree(s.data.stage.index);
+    box.scrollLeft = x - box.clientWidth / 2;
+    box.scrollTop = y - box.clientHeight / 2;
+  }
+
+  function renderArrangeControls(trees, water, targets) {
     const s = forest3d;
     if (!s.controls) return;
     s.scene.classList.toggle("is-arranging", s.arranging);
-    if (!treeCount) { s.controls.innerHTML = ""; return; }
+    s.scene.classList.toggle("has-model-tree", trees.length > 0 && s.data.stage.index >= 3);
+    $gardenBackdrop.classList.toggle("editing", s.arranging);
+    if (!trees.length) { s.controls.innerHTML = ""; return; }
     if (!s.arranging) {
-      s.controls.innerHTML = `<button type="button" class="forest-arrange-btn">Arrange your forest</button>`;
-      s.controls.querySelector("button").onclick = () => { s.arranging = true; s.mode = "trees"; s.selected = null; s.hint = ""; drawForest3D(); };
+      s.controls.onclick = null;
+      s.controls.innerHTML = '<button type="button" class="forest-arrange-btn">Edit your forest</button>';
+      s.controls.querySelector("button").onclick = () => {
+        s.arranging = true;
+        setForestZoom(1);
+        drawForest3D();
+        $gardenBackdrop.scrollIntoView({ block: "start" });
+      };
       return;
     }
-    // Two numbered steps, so it's obvious what to tap and in what order.
-    const step = (n, text, state) =>
-      `<li class="forest-step is-${state}"><span class="forest-step-num" aria-hidden="true">${state === "done" ? "✓" : n}</span><span>${text}</span></li>`;
-    const steps = s.mode === "water"
-      ? step(1, "Tap a <strong>blue spot</strong> to add water", "now") + step(2, "Tap <strong>water</strong> to take it away", "now")
-      : step(1, "Tap a <strong>tree</strong> to pick it up", s.selected == null ? "now" : "done") +
-        step(2, "Tap a <strong>glowing spot</strong> to move it there", s.selected == null ? "next" : "now");
-    const tab = (mode, label) =>
-      `<button type="button" class="forest-mode-btn${s.mode === mode ? " is-on" : ""}" data-mode="${mode}" aria-pressed="${s.mode === mode}">${label}</button>`;
-    s.controls.innerHTML =
-      `<div class="forest-mode" role="group" aria-label="What to arrange">${tab("trees", "Move trees")}${tab("water", "Add water")}</div>` +
-      `<ol class="forest-steps" aria-label="How to arrange">${steps}</ol>` +
-      (s.hint ? `<p class="forest-arrange-hint" role="status">${s.hint}</p>` : "") +
-      (s.mode === "trees" && s.selected != null ? `<button type="button" class="forest-arrange-btn is-putback">Put it back</button>` : "") +
-      `<button type="button" class="forest-arrange-btn is-done">Done</button>`;
-    s.controls.querySelectorAll(".forest-mode-btn").forEach((b) => {
-      b.onclick = () => { s.mode = b.dataset.mode; s.selected = null; s.hint = ""; drawForest3D(); };
-    });
-    const putBack = s.controls.querySelector(".is-putback");
-    if (putBack) putBack.onclick = () => { s.selected = null; s.hint = ""; drawForest3D(); };
-    s.controls.querySelector(".is-done").onclick = () => { s.arranging = false; s.selected = null; s.hint = ""; drawForest3D(); };
+    const moving = s.selected != null;
+    const showActions = s.pending || moving;
+    const help = moving ? moveHelp(trees, water, s.selected, targets)
+      : (targets.length ? "Tap a tree to move it or a blue space to add water." : "No more water fits. Tap a tree to move it.") +
+        (water.length ? " Tap a stream or pool to remove water." : "");
+    const focus = s.controls.contains(document.activeElement) ? document.activeElement.dataset.action : null;
+    s.controls.innerHTML = `
+      <div class="edit-toolbar">
+        <strong>Editing forest</strong>
+        <div class="zoom-tools" role="group" aria-label="Forest zoom">
+          <button data-action="out" aria-label="Zoom out" ${s.zoom <= 1 ? "disabled" : ""}>−</button>
+          <button data-action="fit" aria-label="Fit whole forest">${s.zoom === 1 ? "Fit" : s.zoom * 100 + "%"}</button>
+          <button data-action="in" aria-label="Zoom in" ${s.zoom >= 2.5 ? "disabled" : ""}>+</button>
+        </div>
+        <button data-action="done">Done</button>
+      </div>
+      <p class="edit-guide" role="status">${s.hint ? `<strong>${s.hint}</strong> ` : ""}${s.pending ? "" : help}</p>
+      ${showActions ? `<div class="edit-actions"><button data-action="cancel">${s.pending ? "Cancel" : "Cancel move"}</button>
+        ${s.pending ? '<button data-action="remove">Remove water</button>' : ""}</div>` : ""}`;
+    s.controls.onclick = (event) => {
+      const key = event.target.dataset.action;
+      if (!key || s.busy) return;
+      if (key === "remove" && s.pending) {
+        const { q, r } = s.pending;
+        s.pending = null;
+        return changeWater(q, r, false);
+      }
+      if (key === "done" || key === "cancel") {
+        if (!s.pending || key === "done") s.selected = null;
+        s.pending = null;
+        s.hint = "";
+        if (key === "done") {
+          s.arranging = false;
+          setForestZoom(1);
+        }
+      } else {
+        setForestZoom(key === "fit" ? 1 : s.zoom + (key === "in" ? 0.5 : -0.5));
+        return renderArrangeControls(trees, water, targets);
+      }
+      drawForest3D();
+    };
+    if (focus) s.controls.querySelector(`[data-action="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  function moveHelp(trees, water, selected, targets) {
+    const H = window.HexLayout;
+    const destinations = new Set(targets.map(([q, r]) => q + "," + r));
+    // Compare with the same layout without water to catch partial limits,
+    // including a tree that is the only connection to a stream.
+    const blocked = water.length && H.emptyTargets(trees, selected).some(([q, r]) =>
+      !destinations.has(q + "," + r) && !water.some(([x, y]) => x === q && y === r));
+    const swap = trees.length > 1 ? " Tap another tree to swap." : "";
+    const move = targets.length ? "Tap a gold space to move." : "No empty spaces are available.";
+    const why = blocked ? " Moving farther would disconnect water. Tap the water to remove it."
+      : targets.length < 3 ? " The forest must stay connected." : water.length ? " Tap water to clear its space." : "";
+    return move + swap + why;
   }
 
   function pickInForest(pick) {
     const s = forest3d;
-    if (s.busy) return;
+    if (s.busy || !s.arranging) return;
+    if (s.pending && pick.kind !== "water") {
+      s.pending = null;
+      s.hint = "";
+      return drawForest3D();
+    }
     s.hint = "";
-    if (s.mode === "water") {
-      if (pick.kind === "cell") return changeWater(pick.q, pick.r, true);
-      if (pick.kind === "water") return changeWater(pick.q, pick.r, false);
-      if (pick.kind === "tree") s.hint = "To move trees, switch to Move trees.";
-      return drawForest3D();
-    }
-    if (pick.kind === "water" && s.selected == null) {
-      s.hint = "That's water. Switch to Add water to change it.";
-      return drawForest3D();
-    }
-    if (pick.kind === "water") return moveSelectedTree(pick.q, pick.r); // explains why it can't go there
-    if (pick.kind === "tree") {
-      if (s.selected == null || pick.harvestNumber === s.selected) {
-        s.selected = s.selected == null ? pick.harvestNumber : null;
-        if (s.selected != null) s.hint = "Picked up! Now tap a glowing spot, or another tree to swap them.";
-        return drawForest3D();
+    s.pending = null;
+    if (pick.kind === "water") {
+      const trees = forestTrees(s.data);
+      const result = window.HexLayout.removeWater(trees, forestWater(s.data), pick.q, pick.r);
+      const moved = window.HexLayout.assignDefaults(trees, result.water).changed.length;
+      s.pending = pick;
+      s.hint = "Remove this water tile?" +
+        (result.dried ? ` This also removes ${result.dried} disconnected water tile${result.dried === 1 ? "" : "s"}.` : "") +
+        (moved ? ` ${moved} tree${moved === 1 ? "" : "s"} will move back to the forest.` : "");
+    } else if (pick.kind === "tree") {
+      if (s.selected != null && pick.harvestNumber !== s.selected) {
+        const other = forestTrees(s.data).find(t => t.harvestNumber === pick.harvestNumber);
+        return moveSelectedTree(other.q, other.r);
       }
-      const other = forestTrees(s.data).find((t) => t.harvestNumber === pick.harvestNumber);
-      return moveSelectedTree(other.q, other.r);
+      s.selected = s.selected == null ? pick.harvestNumber : null;
+    } else if (pick.kind === "cell") {
+      return s.selected == null ? changeWater(pick.q, pick.r, true) : moveSelectedTree(pick.q, pick.r);
+    } else if (pick.kind === "pond" || pick.kind === "centre") {
+      s.hint = pick.kind === "pond" ? "The pond stays here." : "You can move this tree after harvest.";
     }
-    if (pick.kind === "cell" && s.selected != null) return moveSelectedTree(pick.q, pick.r);
-    s.selected = null;
     drawForest3D();
   }
 
@@ -1322,7 +1423,7 @@
       for (const t of result.trees) demoCells.set(t.harvestNumber, { q: t.q, r: t.r });
     }
     s.selected = null;
-    s.hint = result.swapWith ? "Swapped! Tap another tree to keep arranging." : "Moved! Tap another tree to keep arranging.";
+    s.hint = result.swapWith ? "Trees swapped." : "Tree moved.";
     drawForest3D();
   }
 
@@ -1359,9 +1460,11 @@
       s.busy = false;
     } else {
       demoWater = next;
+      for (const t of window.HexLayout.assignDefaults(trees, next).trees) {
+        demoCells.set(t.harvestNumber, { q: t.q, r: t.r });
+      }
     }
-    s.hint = add ? "Added! Keep tapping to grow your river."
-      : dried ? "Taken away, with the water that flowed into it." : "Taken away.";
+    s.hint = add ? "Water added." : dried ? `${dried + 1} water tiles removed.` : "Water removed.";
     drawForest3D();
   }
 

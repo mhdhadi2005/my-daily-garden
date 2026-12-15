@@ -23,14 +23,8 @@
     <!-- Header -->
     <header class="app-header">
       <h1 class="app-title">My Daily Garden</h1>
-      <p class="app-subtitle">10almonds Newsletter</p>
+      <p class="app-subtitle">Open the 10almonds newsletter and click links to earn points. Each tree you finish joins your forest, where you can move trees and add water.</p>
     </header>
-
-    <!-- Stage Name -->
-    <div class="stage-banner">
-      <h2 class="stage-name" id="stage-name">Loading…</h2>
-      <p class="stage-description" id="stage-description"></p>
-    </div>
 
     <!-- "Grown since your last visit" banner, shown during the growth replay -->
     <div class="growth-replay" id="growth-replay" role="status" aria-live="polite" hidden></div>
@@ -48,9 +42,6 @@
       <!-- Cosmetic critters roaming at the bottom -->
       <div class="garden-critters" id="garden-critters"></div>
     </div>
-
-    <!-- What the lights around the tree mean (one per streak day) -->
-    <p class="streak-hint" id="streak-hint" hidden></p>
 
     <!-- Harvest Button (only shown at max stage) -->
     <div class="harvest-section" id="harvest-section" style="display:none">
@@ -75,18 +66,6 @@
       </div>
     </div>
 
-    <!-- Progress Bar -->
-    <div class="progress-section" id="progress-section">
-      <div class="progress-label">
-        <span class="progress-label-current" id="progress-current"></span>
-        <span class="progress-label-next" id="progress-next"></span>
-      </div>
-      <div class="progress-bar-track">
-        <div class="progress-bar-fill" id="progress-fill" style="width: 0%"></div>
-      </div>
-      <p class="progress-points" id="progress-points"></p>
-    </div>
-
     <!-- Hidden legacy elements (needed by JS refs) -->
     <div id="forest-section" style="display:none"></div>
     <div id="forest-scene" style="display:none"></div>
@@ -94,6 +73,12 @@
     <div id="cosmetics-shelf" style="display:none"></div>
     <div id="cosmetics-grid" style="display:none"></div>
 
+
+    <!-- First visit: shown instead of the stats until the reader has any activity -->
+    <div class="welcome-card" id="welcome-card" hidden>
+      <p class="welcome-title">Welcome to your garden</p>
+      <p class="welcome-text">Your first tree starts as a seed. Open today’s newsletter to earn your first points.</p>
+    </div>
 
     <!-- Stats Grid -->
 
@@ -130,23 +115,39 @@
       </div>
     </div>
 
-    <!-- Ways to Earn Points Guide -->
-    <div class="points-guide-section" id="points-guide-section">
-      <div class="points-guide-header">
-        <div class="points-guide-title-wrap">
-          <span class="points-guide-title">
-            <span class="title-icon" data-icon="sprout" data-icon-size="19"></span>How to Grow Your Garden
-          </span>
-          <p class="points-guide-subtitle">Every action helps your almond tree blossom</p>
-        </div>
-        <span class="points-guide-badge">Points Guide</span>
+    <!-- Stage Name -->
+    <div class="stage-banner">
+      <h2 class="stage-name" id="stage-name">Loading…</h2>
+      <p class="stage-description" id="stage-description"></p>
+    </div>
+
+    <!-- Progress Bar -->
+    <div class="progress-section" id="progress-section">
+      <div class="progress-label">
+        <span class="progress-label-current" id="progress-current"></span>
+        <span class="progress-label-next" id="progress-next"></span>
       </div>
+      <div class="progress-bar-track">
+        <div class="progress-bar-fill" id="progress-fill" style="width: 0%"></div>
+      </div>
+      <p class="progress-points" id="progress-points"></p>
+    </div>
+
+    <!-- What the lights around the tree mean (one per streak day) -->
+    <p class="streak-hint" id="streak-hint" hidden></p>
+
+    <!-- Ways to Earn Points Guide -->
+    <details class="points-guide-section" id="points-guide-section">
+      <summary class="points-guide-header">
+        <span class="points-guide-title"><span class="title-icon" data-icon="sprout" data-icon-size="19"></span>How to Grow Your Garden</span>
+        <span class="guide-chevron" aria-hidden="true"></span>
+      </summary>
       <div class="points-guide-grid">
         <div class="point-guide-card">
           <div class="point-guide-icon-bg" data-icon="mail" data-icon-size="20"></div>
           <div class="point-guide-details">
-            <div class="point-guide-action">Open Daily Newsletter</div>
-            <div class="point-guide-note">Daily morning reading boost</div>
+            <div class="point-guide-action">Open the Newsletter</div>
+            <div class="point-guide-note">Once a day</div>
           </div>
           <div class="point-guide-pill" id="guide-pts-open">+2 pts</div>
         </div>
@@ -154,8 +155,8 @@
         <div class="point-guide-card">
           <div class="point-guide-icon-bg" data-icon="link" data-icon-size="20"></div>
           <div class="point-guide-details">
-            <div class="point-guide-action">Click Article Links</div>
-            <div class="point-guide-note">Read health insights (up to 5/day)</div>
+            <div class="point-guide-action">Click a newsletter link</div>
+            <div class="point-guide-note">Up to 5 links a day. Clicking also keeps your streak going</div>
           </div>
           <div class="point-guide-pill" id="guide-pts-click">+10 pts</div>
         </div>
@@ -167,8 +168,8 @@
         <div class="point-guide-card featured">
           <div class="point-guide-icon-bg" data-icon="bag" data-icon-size="20"></div>
           <div class="point-guide-details">
-            <div class="point-guide-action">Shop / Product Purchase</div>
-            <div class="point-guide-note">The more you spend, the more your tree grows</div>
+            <div class="point-guide-action">Shop Purchases</div>
+            <div class="point-guide-note">Earn points for each dollar you spend</div>
           </div>
           <div class="point-guide-pill purchase" id="guide-pts-purchase">+100 pts per $1</div>
         </div>
@@ -176,13 +177,13 @@
         <div class="point-guide-card">
           <div class="point-guide-icon-bg" data-icon="flame" data-icon-size="20"></div>
           <div class="point-guide-details">
-            <div class="point-guide-action">Keep Daily Streak</div>
-            <div class="point-guide-note">Consecutive days unlock rare drops</div>
+            <div class="point-guide-action">Keep a Daily Streak</div>
+            <div class="point-guide-note">Click a newsletter link each day. Each day adds a firefly. Seven fireflies become a lantern.</div>
           </div>
-          <div class="point-guide-pill streak">Bonus Luck</div>
+          <div class="point-guide-pill streak">Fireflies</div>
         </div>
       </div>
-    </div>
+    </details>
 
     <!-- Rewards Shelf -->
 
@@ -191,6 +192,7 @@
         <span class="rewards-title"><span class="title-icon" data-icon="gift" data-icon-size="19"></span>Rewards Collected</span>
         <span class="rewards-count" id="rewards-count"></span>
       </div>
+      <p class="reward-help">Each of your first five newsletter link clicks a day gives you a chance to collect an item. These are keepsakes. They don’t change your points or tree growth.</p>
       <div class="rewards-grid" id="rewards-grid">
         <p class="rewards-empty">Click newsletter links to earn rewards!</p>
       </div>

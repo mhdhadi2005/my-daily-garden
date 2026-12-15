@@ -43,6 +43,9 @@ const POND_HEX = [0, -1];
 const ANIMAL_MIX = ["deer", "rabbit", "fox", "sheep", "deer", "rabbit", "boar", "stag", "fox", "sheep"];
 const ANIMAL_CHANCE = 55; // per cent of tiles
 const ANIMAL_SCALE = 1.3;
+// The model's trees are about half a tile wide; in the reference pictures the
+// trees fill their ground, so they're drawn a little larger than modelled.
+const TREE_SCALE = 1.3;
 const cellHash = (q, r) => {
   let h = (Math.imul(q, 73856093) ^ Math.imul(r, 19349663)) >>> 0;
   h = Math.imul(h ^ (h >>> 15), 2246822519) >>> 0;
@@ -129,7 +132,7 @@ async function referenceKit() {
           const colour = colours[m.name];
           if (!colour) return m;
           const key = `${t.look}:${m.name}`;
-          if (!swaps.has(key)) { const c = m.clone(); c.color.set(colour); swaps.set(key, c); }
+          if (!swaps.has(key)) { const c = m.clone(); c.color.set(colour); if (m.name === "Ball_B") leafy(c); swaps.set(key, c); }
           return swaps.get(key);
         };
         o.material = Array.isArray(o.material) ? o.material.map(swap) : swap(o.material);
@@ -139,6 +142,58 @@ async function referenceKit() {
     toneMapping: THREE.NeutralToneMapping,
     lights: { sky: 2.4, key: 2.1, exposure: 1 },
   };
+}
+
+// The round canopies are smooth balls in the model; the reference trees' are
+// a mass of little leaf clumps. Rather than heavier geometry, bump the
+// surface in the shader: each clump is a dome of cellular noise, measured in
+// the canopy's own space so it stays put as the tree sways. (No UVs needed:
+// the slope comes from screen derivatives, like three.js's own bump maps.)
+function leafy(material) {
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nvarying vec3 vLeafPos;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLeafPos = transformed;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", `#include <common>
+varying vec3 vLeafPos;
+float leafC = 1.0; // this pixel's clump value, worked out once
+vec3 leafHash(vec3 p) {
+  p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6)));
+  return fract(sin(p) * 43758.5453);
+}
+float leafClumps(vec3 p) { // 1 at a clump's crown, 0 where clumps meet
+  vec3 i = floor(p), f = fract(p);
+  float d = 8.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+    vec3 o = vec3(float(x), float(y), float(z));
+    vec3 r = o + leafHash(i + o) - f;
+    d = min(d, dot(r, r));
+  }
+  return 1.0 - sqrt(d);
+}
+vec3 leafPerturb(vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection) {
+  vec3 vSigmaX = normalize(dFdx(surf_pos));
+  vec3 vSigmaY = normalize(dFdy(surf_pos));
+  vec3 R1 = cross(vSigmaY, surf_norm), R2 = cross(surf_norm, vSigmaX);
+  float fDet = dot(vSigmaX, R1) * faceDirection;
+  vec3 vGrad = sign(fDet) * (dHdxy.x * R1 + dHdxy.y * R2);
+  return normalize(abs(fDet) * surf_norm - vGrad);
+}`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+{
+  leafC = leafClumps(vLeafPos * 4.2);
+  float h = leafC * 0.07;
+  normal = leafPerturb(-vViewPosition, normal, vec2(dFdx(h), dFdy(h)), faceDirection);
+}`)
+      // the gaps between clumps sit in a little shade
+      .replace("#include <aomap_fragment>", `#include <aomap_fragment>
+{
+  reflectedLight.indirectDiffuse *= mix(0.72, 1.0, smoothstep(0.15, 0.6, leafC));
+  reflectedLight.directDiffuse *= mix(0.85, 1.0, smoothstep(0.1, 0.5, leafC));
+}`);
+  };
+  material.customProgramCacheKey = () => "leafy";
 }
 
 function webglAvailable() {
@@ -155,10 +210,10 @@ const views = new WeakMap(); // container → live view, so a re-render reuses i
 const TARGET_GEOMETRY = new THREE.CylinderGeometry(1.32, 1.32, 0.08, 6);
 TARGET_GEOMETRY.rotateY(Math.PI / 6); // flat-top, matching the tiles
 // Pale and bright so the spots stand out against the green woodland backdrop.
-const TARGET_MATERIAL = new THREE.MeshBasicMaterial({ color: "#FFF7DC", transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
+const TARGET_MATERIAL = new THREE.MeshBasicMaterial({ color: "#FFD164", transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
 const TARGET_RIM = new THREE.LineBasicMaterial({ color: "#3E8E5A", toneMapped: false });
 const TARGET_EDGES = new THREE.EdgesGeometry(TARGET_GEOMETRY);
-const WATER_TARGET_MATERIAL = new THREE.MeshBasicMaterial({ color: "#DDF2FA", transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
+const WATER_TARGET_MATERIAL = new THREE.MeshBasicMaterial({ color: "#88D9FF", transparent: true, opacity: 0.85, depthWrite: false, toneMapped: false });
 const WATER_TARGET_RIM = new THREE.LineBasicMaterial({ color: "#2F86B0", toneMapped: false });
 const SELECTED_MATERIAL = new THREE.MeshBasicMaterial({ color: "#F2A23A", transparent: true, opacity: 0.75, depthWrite: false });
 
@@ -483,13 +538,27 @@ function flock(k, world) {
   return { sky, birds };
 }
 
+const growthScale = fraction => 0.35 + fraction * (TREE_SCALE - 0.35);
+
+function replayGrowth(container, replay) {
+  const view = views.get(container);
+  if (view?.growing) view.growing.replay = replay;
+}
+
 // Everything that moves, posed for time t (ms).
 function animate(view, t) {
   const s = t / 1000;
+  const current = view.growing;
+  if (current?.replay) {
+    const progress = Math.min(1, Math.max(0, (t - current.replay.time) / 3000));
+    const start = growthScale(current.replay.from);
+    current.tree.scale.setScalar(start + (current.scale - start) * (1 - (1 - progress) ** 3));
+    if (progress === 1) current.replay = null;
+  }
   if (view.arranging) {
     const pulse = 0.5 + 0.5 * Math.sin(s * 4.2);
     TAPPABLE_OUTLINE.opacity = 0.35 + 0.6 * pulse;
-    TARGET_MATERIAL.opacity = WATER_TARGET_MATERIAL.opacity = 0.55 + 0.4 * pulse;
+    TARGET_MATERIAL.opacity = WATER_TARGET_MATERIAL.opacity = 0.78 + 0.17 * pulse;
     for (const g of glowMaterials.values()) g.emissiveIntensity = 0.22 + 0.22 * pulse;
     if (view.lifted) {
       const p = Math.min(1, Math.max(0, (t - view.liftStart) / LIFT_MS));
@@ -570,7 +639,7 @@ function bareTile(tile) {
 //   the canvas's top-left, so app.js can stand the growing tree on it.
 // onPick({ kind: "tree", harvestNumber } | { kind: "water", q, r } | { kind: "cell", q, r } | { kind: "none" })
 //   — a tap on the forest while arranging.
-async function render(container, { trees = [], plots = [], water = [], arranging = false, selected = null, targets = [], targetStyle = "tree", onAnchor, onPick } = {}) {
+async function render(container, { trees = [], plots = [], water = [], arranging = false, growth = 0, growingTree = null, replayStart = null, selected = null, targets = [], frameCells = [], pendingWater = null, targetStyle = "tree", onAnchor, onPick } = {}) {
   const k = await loadKit();
 
   let view = views.get(container);
@@ -600,21 +669,13 @@ async function render(container, { trees = [], plots = [], water = [], arranging
     const canvas = renderer.domElement;
     let down = null;
     canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; });
+    canvas.addEventListener("pointercancel", () => { down = null; });
     canvas.addEventListener("pointerup", (e) => {
       if (!down || !view.arranging || !view.onPick) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
       if (moved > 10) return;
-      const rect = canvas.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
-      const ray = new THREE.Raycaster();
-      ray.setFromCamera(ndc, view.camera);
-      for (const hit of ray.intersectObject(view.world, true)) {
-        for (let o = hit.object; o; o = o.parent) {
-          if (o.userData.pick) return view.onPick(o.userData.pick);
-        }
-      }
-      view.onPick({ kind: "none" });
+      view.onPick(pickAt(view, e.clientX, e.clientY));
     });
 
     // Draw only while on screen; a hidden page or scrolled-away forest costs nothing.
@@ -638,8 +699,19 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   view.lifted = null;
   if (!arranging || selected == null) view.liftKey = null;
   const place = (piece, q, r) => { piece.position.copy(hexToWorld(q, r)); world.add(piece); return piece; };
-  place(k.tile(0, 0), 0, 0); // a plain meadow tile: a bench or path would crowd the growing tree
+  const centreTile = place(k.tile(0, 0), 0, 0);
+  centreTile.userData.pick = { kind: "centre" };
+  view.growing = null;
+  if (growingTree || arranging) {
+    const tree = k.tree(growingTree || { num: 0, look: "spring" });
+    const scale = growthScale(growth) * (arranging ? 0.76 : 1);
+    tree.scale.setScalar(scale);
+    centreTile.add(tree);
+    view.growing = { tree, scale, replay: arranging ? null : replayStart };
+    view.sway.push({ obj: tree, speed: 0.65, phase: 0 });
+  }
   const pond = place(k.pond(), ...POND_HEX);
+  pond.userData.pick = { kind: "pond" };
   const pondShape = window.HexLayout.waterShape(water, ...POND_HEX);
   if (pondShape.edges.length) pond.add(riverPiece(k, pondShape, { pond: true, seed: 5 }));
   riverMaterials(k);
@@ -649,6 +721,7 @@ async function render(container, { trees = [], plots = [], water = [], arranging
     const tile = place(bareTile(k.tile(q, r)), q, r);
     tile.add(riverPiece(k, window.HexLayout.waterShape(water, q, r), { mileage: mileage(q, r), seed: q * 31 + r * 17 + 100 }));
     tile.userData.pick = { kind: "water", q, r };
+    if (pendingWater?.q === q && pendingWater.r === r) tile.add(outline(PICKED_OUTLINE));
   }
   if (!arranging) plots.forEach(([q, r]) => place(k.tile(q, r, { life: true }), q, r)); // empty plots waiting for the next harvests
   const shown = trees.filter((t) => Number.isInteger(t.q) && Number.isInteger(t.r));
@@ -665,10 +738,11 @@ async function render(container, { trees = [], plots = [], water = [], arranging
       const mark = new THREE.Mesh(TARGET_GEOMETRY, SELECTED_MATERIAL);
       mark.position.copy(hexToWorld(t.q, t.r)).setY(0.06);
       world.add(mark);
-    } else if (arranging && selected == null && targetStyle !== "water") {
+    } else if (arranging && selected == null) {
       tile.add(outline(TAPPABLE_OUTLINE)); // you can pick this one up
     }
     const tree = k.tree(t);
+    tree.scale.setScalar(TREE_SCALE);
     tree.rotation.y = ((t.num * 53) % 360) * (Math.PI / 180); // each tree faces its own way
     tree.userData.label = t.label;
     tile.add(tree);
@@ -703,6 +777,8 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   view.onAnchor = onAnchor;
   view.onPick = onPick;
   view.arranging = arranging;
+  // Keep the camera steady when the blue spaces become a smaller set of gold ones.
+  view.frameCells = frameCells;
   view.renderer.domElement.style.cursor = arranging ? "pointer" : "";
 
   const extent = 16; // the shadow camera covers the largest forest (ring 5)
@@ -719,21 +795,47 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   draw(view);
 }
 
+// What a tap at (clientX, clientY) lands on: the nearest solid thing under the
+// finger that belongs to a tile, tree, water tile or glowing spot.
+// Outlines are lines, and three.js counts a line as hit anywhere within a
+// whole unit of it (almost a hex): a tap in the middle of a glowing spot used
+// to land on the spot in front of it. Only meshes count.
+function pickAt(view, clientX, clientY) {
+  const rect = view.renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
+  const ray = new THREE.Raycaster();
+  ray.setFromCamera(ndc, view.camera);
+  for (const hit of ray.intersectObject(view.world, true)) {
+    if (!hit.object.isMesh) continue;
+    for (let o = hit.object; o; o = o.parent) {
+      if (o.userData.pick) return o.userData.pick;
+    }
+  }
+  return { kind: "none" };
+}
+
 // Frame every tile (and tree tops) in the canvas, front-on and slightly from above.
+// While arranging, the camera looks down more steeply, so a tree's canopy
+// doesn't hide the spots right behind it.
 function fit(container, view) {
   const width = container.clientWidth, height = container.clientHeight;
   if (!width || !height || !view.world) return;
   view.renderer.setSize(width, height, false);
   const cam = view.camera;
-  // Mirror the bounds across x = 0 so the growing tree's hex is always in the
-  // middle, however lopsided the outer ring is so far.
+  // Frame the forest as it really is. (It used to be mirrored across the growing
+  // tree, which kept that tree in the middle but, for a forest grown off to
+  // one side, left half the picture empty and drew every tree half the size.)
+  // The growing tree is drawn over the canvas, so keep room round its hex.
   const bounds = new THREE.Box3().setFromObject(view.world);
+  for (const [q, r] of view.frameCells || []) {
+    const centre = hexToWorld(q, r);
+    bounds.expandByPoint(new THREE.Vector3(centre.x - 1.5, 0, centre.z - 1.3));
+    bounds.expandByPoint(new THREE.Vector3(centre.x + 1.5, 0, centre.z + 1.3));
+  }
+  bounds.union(new THREE.Box3(new THREE.Vector3(-2.25, 0, -1.3), new THREE.Vector3(2.25, 0.2, 1.3)));
   if (view.arranging) bounds.max.y += LIFT_HEIGHT + 0.1; // room for a picked-up tile
-  const halfX = Math.max(-bounds.min.x, bounds.max.x);
-  bounds.min.x = -halfX;
-  bounds.max.x = halfX;
   const centre = bounds.getCenter(new THREE.Vector3());
-  cam.position.copy(centre).add(new THREE.Vector3(0, 10, 12.5));
+  cam.position.copy(centre).add(view.arranging ? new THREE.Vector3(0, 13, 6) : new THREE.Vector3(0, 10, 12.5));
   cam.lookAt(centre);
   cam.updateMatrixWorld(true);
   const pts = [];
@@ -761,4 +863,4 @@ function draw(view) {
   view.renderer.render(view.scene, view.camera);
 }
 
-window.Forest3D = { render, supported: webglAvailable };
+window.Forest3D = { render, replayGrowth, supported: webglAvailable };
