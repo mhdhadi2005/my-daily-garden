@@ -726,7 +726,7 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   if (!arranging) plots.forEach(([q, r]) => place(k.tile(q, r, { life: true }), q, r)); // empty plots waiting for the next harvests
   const shown = trees.filter((t) => Number.isInteger(t.q) && Number.isInteger(t.r));
   shown.forEach((t) => {
-    const tile = place(k.tile(t.q, t.r, { life: true }), t.q, t.r);
+    const tile = place(k.tile(t.q, t.r, { life: false }), t.q, t.r);
     tile.userData.pick = { kind: "tree", harvestNumber: t.harvestNumber };
     if (arranging && t.harvestNumber === selected) {
       // The one you're moving: it lifts (animate() eases it up and bobs it),

@@ -2356,6 +2356,18 @@ details[open] .guide-chevron { transform: rotate(225deg); margin-top: 8px; }
   box-shadow: 0 2px 7px #21331350;
 }
 .map-pin:hover, .map-pin.chosen { outline: 3px solid #ee9821; z-index: 1; }
+.map-pin.ground-gift {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+}
+.map-pin.ground-gift:is(:hover, .chosen) {
+  outline: none;
+  filter: drop-shadow(0 0 2px white) drop-shadow(0 0 3px #ee9821);
+}
+.map-pin.ground-gift:focus-visible { outline: 3px solid var(--pine); }
 .map-pin.cell { background: transparent; border: 0; box-shadow: none; color: #165775; font-size: 1.35rem; }
 .map-pin.water { color: #115171; }
 .reader-panel { padding: 18px; min-width: 0; color: #213d33; }

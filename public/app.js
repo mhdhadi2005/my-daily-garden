@@ -1279,7 +1279,7 @@
     controls.className = "forest-arrange";
     $gardenBackdrop.appendChild(controls);
 
-    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, mapButtons, zoom: 1, showGifts: totalHarvests <= 5, undo: null, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
+    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, mapButtons, zoom: 1, showGifts: true, undo: null, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
     drawForest3D().catch((err) => {
       console.error("3D forest unavailable, showing the 2D forest:", err);
       forest3dFailed = true;
@@ -1439,7 +1439,8 @@
     layer.inert = false;
     layer.style.height = s.canvasHeight + "px";
     const size = Math.min(34, Math.max(22, width * (s.arranging ? 0.37 : 0.26)));
-    function add(q, r, pick, label, art, offset = 0) {
+    const giftSize = Math.min(50, Math.max(18, width * .31));
+    function add(q, r, pick, label, art, offset = 0, dx = 0, hitSize = size) {
       const btn = document.createElement("button");
       const { x, y } = position(q, r);
       btn.type = "button";
@@ -1447,21 +1448,32 @@
       btn.dataset.mapKey = label;
       btn.title = label;
       btn.setAttribute("aria-label", label);
-      btn.style.cssText = `left:${x}px;top:${y + offset}px;width:${size}px;height:${size}px`;
+      btn.style.cssText = `left:${x + dx}px;top:${y + offset}px;width:${hitSize}px;height:${hitSize}px`;
       btn.innerHTML = art;
       btn.onclick = () => s.arranging ? pickInForest(pick) : showGift(pick.harvestNumber);
       layer.append(btn);
       if (focused === label) btn.focus({ preventScroll: true });
       return btn;
     }
+    const planted = new Set(trees.map(({ q, r }) => q + "," + r));
     for (const { q, r, harvestNumber: n } of trees) {
       if (!Number.isInteger(q)) continue;
       const gift = giftFor(s.data, n);
       const selected = s.selected === n;
       const label = s.arranging ? (selected ? "Put back tree " + n : s.selected ? "Swap with tree " + n : "Move tree " + n)
         : "Tree " + n + (gift ? " · " + gift.label : "");
-      const pin = add(q, r, { kind: "tree", harvestNumber: n }, label,
-        s.arranging || !gift ? String(n) : window.Art.badge(gift.type, size - 3), width * (s.arranging ? .16 : -.64));
+      const pick = { kind: "tree", harvestNumber: n };
+      const grounded = !s.arranging && gift && window.Art.hasCritter(gift.type);
+      // Leave room for the canopy of the next tree towards the camera.
+      const behindTree = planted.has(q + "," + (r - 1));
+      const side = (q < 0 ? -1 : 1) * (behindTree ? .345 : .26);
+      const depth = behindTree ? .065 : .13;
+      // The shadow sits at y=37 in the 40-unit illustration. Anchor it to the grass beside the trunk.
+      const pin = grounded
+        ? add(q, r, pick, label, window.Art.critter(gift.type, giftSize),
+            width * depth - giftSize * 17 / 40, width * side, Math.max(32, giftSize))
+        : add(q, r, pick, label, String(n), width * .16);
+      if (grounded) pin.classList.add("ground-gift");
       pin.dataset.tree = n;
       if (Number(focusTree) === n) pin.focus({preventScroll: true});
       pin.classList.toggle("chosen", selected);
