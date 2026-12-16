@@ -542,21 +542,24 @@ function flock(k, world) {
 
 const growthScale = fraction => 0.35 + fraction * (TREE_SCALE - 0.35);
 
-function replayGrowth(container, replay) {
+// A shared timeline in app.js drives both the displayed points and the model.
+function replayGrowth(container, fraction, lift = 0) {
   const view = views.get(container);
-  if (view?.growing) view.growing.replay = replay;
+  const current = view?.growing;
+  if (!current || view.arranging) return;
+  const scale = fraction == null ? current.scale : growthScale(fraction);
+  current.tree.scale.setScalar(scale * (1 + lift));
+  if (view.halo) view.halo.scale.setScalar(1 + lift * 2);
 }
+
+const haloGeometry = new THREE.RingGeometry(.88, .94, 64).rotateX(-Math.PI / 2);
+const haloMaterial = new THREE.MeshBasicMaterial({ color: 0xffef91, transparent: true, opacity: .92 });
+const haloWash = new THREE.MeshBasicMaterial({ color: 0xffdd56, transparent: true, opacity: .22 });
+const washGeometry = new THREE.CircleGeometry(.88, 64).rotateX(-Math.PI / 2);
 
 // Everything that moves, posed for time t (ms).
 function animate(view, t) {
   const s = t / 1000;
-  const current = view.growing;
-  if (current?.replay) {
-    const progress = Math.min(1, Math.max(0, (t - current.replay.time) / 3000));
-    const start = growthScale(current.replay.from);
-    current.tree.scale.setScalar(start + (current.scale - start) * (1 - (1 - progress) ** 3));
-    if (progress === 1) current.replay = null;
-  }
   if (view.arranging) {
     const pulse = 0.5 + 0.5 * Math.sin(s * 4.2);
     TAPPABLE_OUTLINE.opacity = 0.35 + 0.6 * pulse;
@@ -641,7 +644,7 @@ function bareTile(tile) {
 //   the canvas's top-left, so app.js can stand the growing tree on it.
 // onPick({ kind: "tree", harvestNumber } | { kind: "water", q, r } | { kind: "cell", q, r } | { kind: "none" })
 //   — a tap on the forest while arranging.
-async function render(container, { trees = [], showGifts = true, plots = [], water = [], arranging = false, growth = 0, growingTree = null, replayStart = null, selected = null, targets = [], frameCells = [], pendingWater = null, targetStyle = "tree", onAnchor, onPick } = {}) {
+async function render(container, { trees = [], showGifts = true, plots = [], water = [], arranging = false, growth = 0, growingTree = null, selected = null, targets = [], frameCells = [], pendingWater = null, targetStyle = "tree", onAnchor, onPick } = {}) {
   const k = await loadKit();
 
   let view = views.get(container);
@@ -704,12 +707,23 @@ async function render(container, { trees = [], showGifts = true, plots = [], wat
   const centreTile = place(k.tile(0, 0), 0, 0);
   centreTile.userData.pick = { kind: "centre" };
   view.growing = null;
+  view.halo = null;
+  if (!arranging) {
+    const halo = new THREE.Mesh(haloGeometry, haloMaterial);
+    const wash = new THREE.Mesh(washGeometry, haloWash);
+    halo.userData.noShadow = wash.userData.noShadow = true;
+    halo.position.y = .222;
+    halo.add(wash);
+    centreTile.add(halo);
+    view.halo = halo;
+  }
   if (growingTree || arranging) {
     const tree = k.tree(growingTree || { num: 0, look: "spring" });
     const scale = growthScale(growth) * (arranging ? 0.76 : 1);
     tree.scale.setScalar(scale);
     centreTile.add(tree);
-    view.growing = { tree, scale, replay: arranging ? null : replayStart };
+    const crown = new THREE.Box3().setFromObject(tree, true).max.y;
+    view.growing = { tree, scale, crown };
     view.sway.push({ obj: tree, speed: 0.65, phase: 0 });
   }
   const pond = place(k.pond(), ...POND_HEX);
@@ -822,7 +836,7 @@ async function render(container, { trees = [], showGifts = true, plots = [], wat
 
   container.setAttribute("role", "img");
   container.setAttribute("aria-label", shown.length
-    ? `Your forest: ${shown.map((t) => t.label).join(", ")}.`
+    ? `Your current tree is inside the gold ring. Your forest: ${shown.map((t) => t.label).join(", ")}.`
     : "Your growing tree and meadow plots for future harvests.");
   fit(container, view);
   animate(view, performance.now()); // posed even where motion is switched off
@@ -893,6 +907,7 @@ function fit(container, view) {
   const l = project(new THREE.Vector3(-1.5, top, 0)), r = project(new THREE.Vector3(1.5, top, 0));
   if (view.onAnchor) view.onAnchor({
     x: c.x, y: c.y, hexWidth: r.x - l.x,
+    crownY: view.growing ? project(new THREE.Vector3(0, view.growing.crown, 0)).y : null,
     giftPosition: n => {
       const gift = view.gifts.get(n);
       return gift && project(gift.center);

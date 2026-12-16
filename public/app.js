@@ -259,8 +259,14 @@
     renderProgress(data);
     renderRewards(data.rewards);
     renderCollection(data);
+    const replay = isRealMode ? takeReplayFor(data) : null;
     renderForest(data);
     renderHarvestButton(data);
+    if (replay) {
+      showFrameLabels(replayFrame(data, replay.fromPoints));
+      setValueNow($pointsValue, replay.fromPoints);
+      if ($harvestSection) $harvestSection.style.visibility = "hidden";
+    }
 
     renderPointGuide(data.pointValues);
     updateStageSelector(newStage);
@@ -279,10 +285,14 @@
 
     // Every open gets a moment: the full growth replay when the tree has
     // grown since the last visit, otherwise a short greeting.
-    const replay = isRealMode ? takeReplayFor(data) : null;
     const replayButton = document.getElementById("demo-replay-btn");
     if (replayButton) replayButton.disabled = !data.points;
-    if (replay) await playGrowthReplay(data, replay, requestId);
+    if (replay) {
+      // Don't spend the return animation downloading the forest on a cold visit.
+      if (forest3d.data === data) await forest3d.ready;
+      if (requestId !== renderRequestId) return;
+      await playGrowthReplay(data, replay, requestId);
+    }
     else if (firstLoad) playGreeting(data, false);
     if (isRealMode && requestId === renderRequestId) markViewed();
   }
@@ -357,7 +367,7 @@
     // Snapshots from before streaks were recorded have no streak: treat
     // the lights as already there rather than flying them all in.
     const fromStreak = typeof last.streak === "number" ? last.streak : data.streak;
-    return { fromPoints, fromStreak, harvestedSince: Math.max(0, harvestedSince), at: last.at };
+    return { fromPoints, fromStreak, harvestedSince: Math.max(0, harvestedSince) };
   }
 
   // A snapshot of `data` as it would have looked at `points`.
@@ -402,13 +412,9 @@
     const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const fromStreak = typeof replay.fromStreak === "number" ? replay.fromStreak : data.streak;
     renderTree(data, false, {
-      sproutFrom: growthFor(replay.fromPoints),
+      sproutFrom: reduceMotion ? growthFor(data.points) : growthFor(replay.fromPoints),
       fromStreak: reduceMotion ? data.streak : fromStreak,
     });
-    if (!reduceMotion && forest3d.data === data && !forest3d.arranging) {
-      forest3d.replayStart = { from: growthFor(replay.fromPoints) / stages.length, time: performance.now() };
-      window.Forest3D?.replayGrowth(forest3dStage, forest3d.replayStart);
-    }
     sizeCurrentTree(data.stage.index);
 
     // Labels start where they were — same task as the final render that
@@ -421,51 +427,84 @@
     if ($harvestSection) $harvestSection.style.visibility = "hidden";
     showReplayBanner(data, replay, startStage, fromStreak);
 
-    if (!reduceMotion) {
-      // Count up through each stage crossed, then the exact current points,
-      // in step with the tree's sprouting (~3s). Every stage crossed gets
-      // its own little celebration; the one you've landed on gets the
-      // "New stage!" ribbon.
-      const steps = [];
-      for (let s = startStage + 1; s <= data.stage.index; s++) steps.push({ pts: stages[s].need, stage: s });
-      if (!steps.length || steps[steps.length - 1].pts !== data.points) steps.push({ pts: data.points });
-      const stepMs = Math.max(650, Math.min(1100, 3300 / steps.length));
-
-      await sleep(600);
-      for (const step of steps) {
-        if (requestId !== renderRequestId) return; // superseded (e.g. demo control clicked)
-        showFrameLabels(replayFrame(data, step.pts));
-        animateValue($pointsValue, step.pts);
-        if (step.stage !== undefined) celebrateStage(step.stage, step.stage === data.stage.index);
-        await sleep(stepMs);
-      }
-    } else if (data.stage.index > startStage) {
+    const tag = $treeContainer.querySelector(".current-tree-tag");
+    const gain = data.points - replay.fromPoints;
+    const crossed = data.stage.index - startStage;
+    if (!reduceMotion && gain > 0 && !forest3d.arranging) {
+      const duration = Math.min(4200, 1900 + crossed * 520);
+      const started = performance.now();
+      let previous = startStage;
+      let lastBurst = -Infinity;
+      let lastPaint = -Infinity;
+      tag?.classList.add("is-earning");
+      // Share one clock between the canopy, floating points and stage milestones.
+      await new Promise(resolve => {
+        function step(now) {
+          if (requestId !== renderRequestId || forest3d.arranging || document.hidden) return resolve();
+          const elapsed = now - started;
+          const t = Math.min(1, Math.max(0, (elapsed - 250) / duration));
+          const earned = Math.round(gain * t * (2 - t));
+          const pts = replay.fromPoints + earned;
+          const stage = stageIndexForPoints(pts);
+          if (stage > previous) {
+            if (elapsed - lastBurst > 450 || stage === data.stage.index) {
+              celebrateStage(stage, stage === data.stage.index);
+              lastBurst = elapsed;
+            }
+            previous = stage;
+          }
+          if (elapsed - lastPaint >= 50 || t === 1) {
+            lastPaint = elapsed;
+            setValueNow($pointsValue, pts);
+            if (tag) tag.textContent = earned ? "+" + earned.toLocaleString() + (earned === 1 ? " pt" : " pts") : "Your tree";
+            const frame = replayFrame(data, pts);
+            setStageText(frame);
+            renderProgress(frame);
+          }
+          const beat = Math.min(1, (elapsed - lastBurst) / 480);
+          const lift = .075 * Math.sin(Math.PI * t) + .09 * Math.sin(Math.PI * beat);
+          window.Forest3D?.replayGrowth(forest3dStage, growthFor(pts) / stages.length, lift);
+          if (t < 1 || beat < 1) requestAnimationFrame(step);
+          else resolve();
+        }
+        step(started);
+      });
+    } else if (crossed > 0) {
       celebrateStage(data.stage.index, true);
     }
     if (requestId !== renderRequestId) return;
-
+    window.Forest3D?.replayGrowth(forest3dStage, null);
+    if (tag) {
+      setTimeout(() => {
+        tag.classList.remove("is-earning");
+        tag.textContent = data.canHarvest ? "Ready to harvest" : "Your tree";
+      }, reduceMotion || data.canHarvest ? 0 : 1100);
+    }
+    if (crossed > 0 && $growthReplay) {
+      $growthReplay.querySelector(".growth-replay-title").textContent =
+        data.canHarvest ? "Ready to harvest!" : "New stage! " + data.stage.name;
+    }
+    setValueNow($pointsValue, data.points);
     showFrameLabels(data);
     renderStats(data);
     renderHarvestButton(data);
     updateStageSelector(data.stage.index);
-    setTimeout(hideReplayBanner, 4000);
+    setTimeout(() => { if (requestId === renderRequestId) hideReplayBanner(); }, 4500);
   }
 
   function showReplayBanner(data, replay, startStage, fromStreak) {
     if (!$growthReplay) return;
-    const stages = window.AlmondTree.stages;
     const gained = data.points - replay.fromPoints;
     const parts = [];
-    if (gained > 0) parts.push(`<strong>+${gained} points</strong>`);
-    if (data.stage.index !== startStage) parts.push(`${stages[startStage].name} → ${data.stage.name}`);
-    if (data.streak > fromStreak) parts.push(`${data.streak}-day streak`);
+    if (gained > 0) parts.push(`<strong>+${gained.toLocaleString()} ${gained === 1 ? "point" : "points"}</strong> since your last visit`);
+    if (data.stage.index > startStage) parts.push(`Stage&nbsp;${startStage + 1}&nbsp;→&nbsp;${data.stage.index + 1}`);
+    if (data.streak > fromStreak) parts.push(`${data.streak}-day&nbsp;streak`);
     if (replay.harvestedSince > 0) {
       parts.push(`${replay.harvestedSince} new tree${replay.harvestedSince === 1 ? "" : "s"} in your forest`);
     }
-    const ago = timeAgo(replay.at);
     $growthReplay.innerHTML =
       `<span class="growth-replay-title">Welcome back!</span>` +
-      `<span class="growth-replay-body">Since your last visit${ago ? ` ${ago}` : ""}: ${parts.join(" · ")}</span>`;
+      `<span class="growth-replay-body">${parts.join(" · ")}</span>`;
     if (forest3d.arranging) return;
     $growthReplay.hidden = false;
     $growthReplay.classList.remove("is-leaving");
@@ -474,20 +513,7 @@
   function hideReplayBanner() {
     if (!$growthReplay || $growthReplay.hidden) return;
     $growthReplay.classList.add("is-leaving");
-    setTimeout(() => { $growthReplay.hidden = true; }, 600);
-  }
-
-  // SQLite datetime('now') is UTC without a zone marker.
-  function timeAgo(sqliteUtc) {
-    if (!sqliteUtc) return "";
-    const then = Date.parse(sqliteUtc.replace(" ", "T") + "Z");
-    if (isNaN(then)) return "";
-    const mins = Math.round((Date.now() - then) / 60000);
-    if (mins < 60) return mins <= 1 ? "a minute ago" : `${mins} minutes ago`;
-    const hours = Math.round(mins / 60);
-    if (hours < 24) return hours === 1 ? "an hour ago" : `${hours} hours ago`;
-    const days = Math.round(hours / 24);
-    return days === 1 ? "yesterday" : `${days} days ago`;
+    setTimeout(() => { if ($growthReplay.classList.contains("is-leaving")) $growthReplay.hidden = true; }, 600);
   }
 
   function markViewed() {
@@ -522,6 +548,12 @@
       $treeContainer.style.height = (105 + data.stage.index * 11) + "px";
     }
     renderStreakLights(data, opts && opts.fromStreak);
+    if (page) {
+      const tag = document.createElement("div");
+      tag.className = "current-tree-tag";
+      tag.textContent = data.canHarvest ? "Ready to harvest" : "Your tree";
+      $treeContainer.appendChild(tag);
+    }
   }
 
   // ── Streak lights ──
@@ -704,8 +736,7 @@
     if (page) {
       const intro = page.querySelector(".app-subtitle");
       intro.textContent = data.canHarvest ? "Your tree is ready. Harvest it to grow your forest and collect a gift."
-        : data.totalHarvests ? "Each newsletter grows your next tree. Select a tree to see its harvest gift."
-        : "Open the 10almonds newsletter and click links to grow your first tree. Harvest it to start your forest.";
+        : "Your garden grows when you open a 10almonds email or click a link inside.";
       $streakHint.hidden = isNewReader;
     }
     if (data.streak >= 3) {
@@ -968,6 +999,9 @@
     $treeContainer.style.height = `${height.toFixed(0)}px`;
     $treeContainer.style.bottom = L.treeBottom != null ? `${L.treeBottom.toFixed(0)}px` : "";
     fitTreeToBox($treeContainer, stageIndex);
+    const crown = L.crownHeight ?? (stageIndex === 0 ? height * .48 : height);
+    $treeContainer.style.setProperty("--crown", Math.min(crown, L.forestTop - (L.treeBottom ?? 8) - 40) + "px");
+    $treeContainer.style.setProperty("--burst-height", (crown * .69) + "px");
     L.scene.style.height = `${L.scene.classList.contains("is-arranging") ? L.forestTop : sceneHeightFor(stageIndex)}px`;
     return { xPercent, width, height };
   }
@@ -1003,7 +1037,7 @@
 
     page?.classList.remove("editing-forest");
     for (const link of document.querySelectorAll(".gift-row button")) link.disabled = true;
-    if (page && totalHarvests) page.querySelector(".app-subtitle").textContent = "Find your harvest gifts in My collection. Forest editing needs a browser with 3D support.";
+    if (page && totalHarvests) page.querySelector(".app-subtitle").textContent += " Find your gifts in My collection. Editing requires 3D support.";
     $gardenBackdrop.classList.remove("editing");
     $gardenBackdrop.innerHTML = "";
     if ($gardenCritters) {
@@ -1279,8 +1313,8 @@
     controls.className = "forest-arrange";
     $gardenBackdrop.appendChild(controls);
 
-    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, mapButtons, zoom: 1, showGifts: true, undo: null, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
-    drawForest3D().catch((err) => {
+    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, mapButtons, zoom: 1, showGifts: true, undo: null, arranging: false, selected: null, pending: null, hint: "" });
+    forest3d.ready = drawForest3D().catch((err) => {
       console.error("3D forest unavailable, showing the 2D forest:", err);
       forest3dFailed = true;
       if (currentTreeLayout === forest3d.layout) renderForest(data);
@@ -1341,7 +1375,6 @@
         growth: growthFor(s.data.points) / window.AlmondTree.stages.length,
         growingTree: s.data.stage.index >= 3
           ? { num: currentTreeNumber(s.data), look: treeLook(currentTreeNumber(s.data)) } : null,
-        replayStart: s.replayStart,
         selected: s.selected,
         targets,
         frameCells: waterSpaces,
@@ -1351,9 +1384,10 @@
           if (s.arranging) pickInForest(pick);
           else if (pick.kind === "tree") showGift(pick.harvestNumber);
         },
-        onAnchor: ({ x, y, hexWidth, tilePosition, giftPosition }) => {
+        onAnchor: ({ x, y, crownY, hexWidth, tilePosition, giftPosition }) => {
           if (currentTreeLayout !== layout) return; // a newer render owns the scene now
           layout.baseCenterPx = x;
+          layout.crownHeight = crownY == null ? null : y - crownY;
           layout.treeBottom = s.canvasHeight - y;
           layout.containerWidth = s.scene.clientWidth;
           layout.frontWidth = trees.length || s.data.stage.index >= 3
@@ -1902,10 +1936,9 @@
         const stages = window.AlmondTree.stages;
         const fromPoints = stages[Math.max(0, currentData.stage.index - 3)].need;
         if (fromPoints >= currentData.points) return;
-        const threeDaysAgo = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
         const fromStreak = Math.max(0, currentData.streak - 3);
         dialog.close();
-        playGrowthReplay(currentData, { fromPoints, fromStreak, harvestedSince: 0, at: threeDaysAgo }, ++renderRequestId);
+        playGrowthReplay(currentData, { fromPoints, fromStreak, harvestedSince: 0 }, ++renderRequestId);
       });
     }
 
@@ -1914,6 +1947,11 @@
       $greetBtn.addEventListener("click", () => {
         if (!currentData) return;
         ++renderRequestId; // cancel any replay still stepping
+        $growthReplay.hidden = true;
+        window.Forest3D?.replayGrowth(forest3dStage, null);
+        showFrameLabels(currentData);
+        renderStats(currentData);
+        renderHarvestButton(currentData);
         dialog.close();
         playGreeting(currentData, true);
       });
