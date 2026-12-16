@@ -41,6 +41,9 @@
   let currentStage      = -1;
   let currentData       = null;
   let demoHarvests      = 0;
+  let demoAfterHarvest = null;
+  let demoFirstVisit = false;
+  const page = document.querySelector(".garden-page");
   let demoStreakState   = "lit";
   let particleInterval  = null;
   let isRealMode        = false;
@@ -126,6 +129,7 @@
       document.getElementById("demo-controls").style.display = "none";
     } else {
       setupDemoControls();
+      demoFirstVisit = page && !params.has("stage") && !params.has("harvests");
       if ($demoHarvestsSlider && params.has("harvests")) {
         $demoHarvestsSlider.value = Number(params.get("harvests")) || 0;
         demoHarvests = Number($demoHarvestsSlider.value);
@@ -146,6 +150,7 @@
   async function passFromToken() {
     if (!gardenToken) return null;
     const res = await fetch("/api/garden/session", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: gardenToken }) });
+    if (res.status >= 500 || res.status === 429) throw new Error("Garden temporarily unavailable");
     if (!res.ok) return null;
     return (await res.json()).pass || null;
   }
@@ -165,12 +170,26 @@
     return res;
   }
 
-  function showGardenMessage(text) {
+  function showGardenMessage(text, retry) {
     if (document.querySelector(".garden-message")) return;
     const box = document.createElement("div");
+    document.querySelector(".demo-controls[open]")?.close();
     box.className = "garden-message";
     box.setAttribute("role", "status");
     box.textContent = text;
+    page?.setAttribute("aria-busy", "false");
+    if (retry) {
+      const button = document.createElement("button");
+      button.textContent = "Try again";
+      button.onclick = () => {
+        box.remove();
+        document.body.classList.remove("has-garden-message");
+        page?.setAttribute("aria-busy", "true");
+        retry();
+      };
+      box.appendChild(button);
+      button.focus();
+    }
     const host = document.querySelector(".app-container") || document.body;
     host.insertBefore(box, host.firstChild);
     document.body.classList.add("has-garden-message"); // hides the never-ending "Loading…"
@@ -191,24 +210,41 @@
         if (!res.ok) throw new Error(`API returned ${res.status}`);
         return await res.json();
       }
-      const res = await fetch(`${DEMO_API}?stage=${stageIndex}&harvests=${demoHarvests}&streakState=${demoStreakState}`);
+      const fresh = demoFirstVisit && !stageIndex && !demoHarvests;
+      const reset = !stageIndex && demoAfterHarvest;
+      const res = await fetch(`${DEMO_API}?stage=${stageIndex}&harvests=${demoHarvests}&streakState=${demoStreakState}${fresh || reset ? "&points=0" : ""}`);
       if (!res.ok) throw new Error(`API returned ${res.status}`);
-      return await res.json();
+      const sample = await res.json();
+      if (fresh) Object.assign(sample, { totalOpens: 0, totalClicks: 0, streak: 0, countedClicksToday: 0, longestStreak: 0, streakState: "none", rewards: [] });
+      if (reset) {
+        const { totalOpens, totalClicks, longestStreak, rewards, streak } = reset;
+        Object.assign(sample, { totalOpens, totalClicks, longestStreak, rewards, countedClicksToday: demoStreakState === "lit" ? reset.countedClicksToday : 0, streak: demoStreakState === "broken" ? 0 : streak });
+      }
+      return sample;
     } catch (err) {
       console.error("Failed to fetch tree data:", err);
-      return null;
+      throw err;
     }
   }
 
   // ── Render Pipeline ──
   async function fetchAndRender(stageIndex) {
     const requestId = ++renderRequestId;
-    const data = await fetchTreeData(stageIndex);
+    if ($growthReplay) $growthReplay.hidden = true;
+    let data;
+    try {
+      data = await fetchTreeData(stageIndex);
+    } catch {
+      if (requestId === renderRequestId) showGardenMessage("Your garden couldn’t load. Check your connection and try again.", () => fetchAndRender(stageIndex));
+      return;
+    }
     if (!data || requestId !== renderRequestId) return; // superseded by a newer call while this one was in flight
     currentData = data;
+    page?.setAttribute("aria-busy", "false");
 
     const newStage    = data.stage.index;
-    const shouldAnimate = newStage !== currentStage;
+    const shouldAnimate = newStage !== currentStage && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    $treeContainer.classList.remove("fade-in", "fade-out");
     const firstLoad   = currentStage < 0;
 
     if (shouldAnimate && currentStage >= 0) {
@@ -218,10 +254,11 @@
     }
 
     renderTree(data, shouldAnimate);
-    renderStats(data);
     renderStreakHint(data);
+    renderStats(data);
     renderProgress(data);
     renderRewards(data.rewards);
+    renderCollection(data);
     renderForest(data);
     renderHarvestButton(data);
 
@@ -243,6 +280,8 @@
     // Every open gets a moment: the full growth replay when the tree has
     // grown since the last visit, otherwise a short greeting.
     const replay = isRealMode ? takeReplayFor(data) : null;
+    const replayButton = document.getElementById("demo-replay-btn");
+    if (replayButton) replayButton.disabled = !data.points;
     if (replay) await playGrowthReplay(data, replay, requestId);
     else if (firstLoad) playGreeting(data, false);
     if (isRealMode && requestId === renderRequestId) markViewed();
@@ -427,6 +466,7 @@
     $growthReplay.innerHTML =
       `<span class="growth-replay-title">Welcome back!</span>` +
       `<span class="growth-replay-body">Since your last visit${ago ? ` ${ago}` : ""}: ${parts.join(" · ")}</span>`;
+    if (forest3d.arranging) return;
     $growthReplay.hidden = false;
     $growthReplay.classList.remove("is-leaving");
   }
@@ -477,6 +517,10 @@
     // must draw the tree at the start of the stage, not halfway through.
     const progress = typeof data.stageProgress === "number" ? data.stageProgress : 0.5;
     window.AlmondTree.render($treeContainer, data.stage.index, animate, progress, num, treeLook(num), opts || {});
+    if (!$gardenBackdrop) {
+      fitTreeToBox($treeContainer, data.stage.index);
+      $treeContainer.style.height = (105 + data.stage.index * 11) + "px";
+    }
     renderStreakLights(data, opts && opts.fromStreak);
   }
 
@@ -578,7 +622,11 @@
     } else if (state === "broken") {
       html = `<strong>Your streak ended.</strong> Click a link in today’s email to start a new one.`;
     } else if (streak > 0) {
-      html = `<strong>${streak}-day streak</strong> · Click a newsletter link tomorrow to keep it going.`;
+      const cap = data.pointValues?.dailyClickCap, used = data.countedClicksToday;
+      const today = Number.isInteger(used) && cap
+        ? (used >= cap ? "You’ve earned all your link points for today." : `${used} of ${cap} link clicks counted today.`)
+        : "Click a newsletter link tomorrow to keep it going.";
+      html = `<strong>${streak}-day streak</strong> · ${today}`;
     } else {
       html = `Click a link in today's email to start a streak.`;
     }
@@ -637,17 +685,29 @@
     animateValue($clicksValue,   data.totalClicks  || 0);
     animateValue($longestValue,  data.longestStreak);
     animateValue($harvestsValue, data.totalHarvests || 0);
+    animateValue(document.getElementById("engaged-value"), data.totalEngagedDays || 0);
 
     // A reader who hasn't opened or clicked anything yet would see six zeros.
     // Show them what the garden is and how it grows instead.
-    const isNewReader = !data.points && !data.totalOpens && !data.totalClicks && !data.totalHarvests;
+    const isNewReader = !data.points && !data.totalOpens && !data.totalClicks && !data.totalHarvests && !data.streak;
     const $welcome = document.getElementById("welcome-card");
     const $statsGrid = document.querySelector(".stats-grid");
+    if ($welcome && data.pointValues) {
+      $welcome.querySelector(".welcome-text").textContent =
+        `Open today’s newsletter for ${data.pointValues.open} points. Click a link for ${data.pointValues.click} more and start your streak.`;
+    }
     if ($welcome && $statsGrid) {
       $welcome.hidden = !isNewReader;
       $statsGrid.hidden = isNewReader;
     }
 
+    if (page) {
+      const intro = page.querySelector(".app-subtitle");
+      intro.textContent = data.canHarvest ? "Your tree is ready. Harvest it to grow your forest and collect a gift."
+        : data.totalHarvests ? "Each newsletter grows your next tree. Select a tree to see its harvest gift."
+        : "Open the 10almonds newsletter and click links to grow your first tree. Harvest it to start your forest.";
+      $streakHint.hidden = isNewReader;
+    }
     if (data.streak >= 3) {
       $statStreak.classList.add("streak-active");
     } else {
@@ -661,6 +721,10 @@
     if (!el) return; // embed.html shows only some of the stats
     clearInterval(el._countTimer);
     const startValue = parseInt(el.textContent) || 0;
+    if (currentStage < 0 || matchMedia("(prefers-reduced-motion: reduce)").matches || targetValue < startValue) {
+      el.textContent = targetValue;
+      return;
+    }
     if (startValue === targetValue) { el.textContent = targetValue; return; }
     const duration = 600, steps = 30;
     const increment = (targetValue - startValue) / steps;
@@ -687,9 +751,9 @@
       const nextNeed   = currentNeed + data.nextStage.pointsNeeded + (data.points - currentNeed);
       const stageRange = nextNeed - currentNeed;
       const progress   = stageRange > 0 ? ((data.points - currentNeed) / stageRange) * 100 : 0;
-      $progressCurrent.textContent = document.querySelector(".stats-grid + .stage-banner") ? "Next stage" : stage.name;
+      $progressCurrent.textContent = page ? "Next stage" : stage.name;
       $progressNext.textContent    = `→ ${data.nextStage.name}`;
-      $progressFill.style.width    = `${Math.min(100, Math.max(2, progress))}%`;
+      $progressFill.style.width    = `${Math.min(100, Math.max(0, progress))}%`;
       const stages     = window.AlmondTree ? window.AlmondTree.stages : null;
       const toFull     = stages ? stages[stages.length - 1].need - data.points : 0;
       // The next stage is only one of 14 steps: also say how far the real goal
@@ -698,12 +762,13 @@
         (toFull > data.nextStage.pointsNeeded ? ` · ${toFull.toLocaleString()} to a fully grown tree` : "");
       $progressSection.classList.remove("maxed");
     } else {
-      $progressCurrent.textContent = stage.name;
+      $progressCurrent.textContent = page ? "Fully grown" : stage.name;
       $progressNext.textContent    = "Ready to harvest";
       $progressFill.style.width    = "100%";
-      $progressPoints.innerHTML    = `<strong>${data.points.toLocaleString()}</strong> pts · fully grown`;
+      $progressPoints.innerHTML    = `<strong>${data.points.toLocaleString()}</strong> points earned`;
       $progressSection.classList.add("maxed");
     }
+    $progressFill.parentElement.setAttribute("aria-valuenow", Math.round(parseFloat($progressFill.style.width)));
   }
 
   // ── Rewards ──
@@ -733,6 +798,12 @@
     const $click = document.getElementById("guide-pts-click");
     const $quiz = document.getElementById("guide-pts-quiz");
     const $purchase = document.getElementById("guide-pts-purchase");
+    if ($click && pointValues.dailyClickCap) {
+      $click.previousElementSibling.querySelector(".point-guide-note").textContent =
+        `Up to ${pointValues.dailyClickCap} links a day. One click keeps your streak going.`;
+      page.querySelector(".reward-help").textContent =
+        `Each link that earns points can also unlock a collectible. Collectibles don’t change your score.`;
+    }
 
     if ($open && pointValues.open !== undefined) {
       $open.textContent = `+${pointValues.open} pt${pointValues.open === 1 ? "" : "s"}`;
@@ -881,7 +952,7 @@
 
   function sceneHeightFor(stageIndex) {
     const L = currentTreeLayout;
-    return Math.max(200, Math.max(L.forestTop, (L.treeBottom ?? 8) + currentTreeSize(stageIndex).height) + 30);
+    return Math.max(200, Math.max(L.forestTop, (L.treeBottom ?? 8) + currentTreeSize(stageIndex).height) + (L.scene.classList.contains("is-3d") ? 0 : 30));
   }
 
   function sizeCurrentTree(stageIndex) {
@@ -930,6 +1001,9 @@
       return;
     }
 
+    page?.classList.remove("editing-forest");
+    for (const link of document.querySelectorAll(".gift-row button")) link.disabled = true;
+    if (page && totalHarvests) page.querySelector(".app-subtitle").textContent = "Find your harvest gifts in My collection. Forest editing needs a browser with 3D support.";
     $gardenBackdrop.classList.remove("editing");
     $gardenBackdrop.innerHTML = "";
     if ($gardenCritters) {
@@ -1137,6 +1211,18 @@
     return forest3dModule;
   }
 
+  function forestHeight(width, count) {
+    return Math.round(Math.min(485, Math.max(270, window.innerHeight * 0.57),
+      Math.max(224, width * (count ? 0.79 : 0.68))));
+  }
+
+  window.addEventListener("resize", () => {
+    const s = forest3d;
+    if (!s.viewport?.isConnected) return;
+    s.baseHeight = forestHeight($gardenBackdrop.clientWidth, s.data.totalHarvests);
+    setForestZoom(s.zoom);
+  });
+
   function renderForest3D(data) {
     const totalHarvests = data.totalHarvests || 0;
 
@@ -1165,12 +1251,14 @@
     $gardenBackdrop.classList.remove("editing");
 
     const containerWidth = $gardenBackdrop.clientWidth || 380;
-    const canvasHeight = Math.round(Math.min(490, Math.max(300, window.innerHeight * 0.62),
-      Math.max(290, containerWidth * (totalHarvests ? 0.92 : 0.72))));
+    const canvasHeight = forestHeight(containerWidth, totalHarvests);
     forest3dStage ??= document.createElement("div");
     forest3dStage.className = "grove-3d";
     forest3dStage.style.height = `${canvasHeight}px`;
     scene.appendChild(forest3dStage);
+    const mapButtons = document.createElement("div");
+    mapButtons.className = "map-buttons";
+    scene.appendChild(mapButtons);
 
     // Until the model reports where the centre hex is, stand the tree
     // roughly there so nothing jumps far once it loads.
@@ -1191,7 +1279,7 @@
     controls.className = "forest-arrange";
     $gardenBackdrop.appendChild(controls);
 
-    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, zoom: 1, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
+    Object.assign(forest3d, { data, layout: currentTreeLayout, canvasHeight, baseHeight: canvasHeight, scene, viewport, controls, mapButtons, zoom: 1, showGifts: totalHarvests <= 5, undo: null, replayStart: null, arranging: false, selected: null, pending: null, hint: "" });
     drawForest3D().catch((err) => {
       console.error("3D forest unavailable, showing the 2D forest:", err);
       forest3dFailed = true;
@@ -1243,13 +1331,14 @@
     const layout = s.layout;
     return loadForest3D().then((F) => {
       if (!F) throw new Error("WebGL not available");
+      if (layout !== currentTreeLayout) return;
       return F.render(forest3dStage, {
         trees,
         plots: nextPlots(trees, 4 - trees.length, water),
         water,
         arranging: s.arranging,
         growth: growthFor(s.data.points) / window.AlmondTree.stages.length,
-        growingTree: trees.length && s.data.stage.index >= 3
+        growingTree: s.data.stage.index >= 3
           ? { num: currentTreeNumber(s.data), look: treeLook(currentTreeNumber(s.data)) } : null,
         replayStart: s.replayStart,
         selected: s.selected,
@@ -1257,17 +1346,135 @@
         frameCells: waterSpaces,
         pendingWater: s.pending,
         targetStyle: waterMode ? "water" : "tree",
-        onPick: pickInForest,
-        onAnchor: ({ x, y, hexWidth }) => {
+        onPick: pick => {
+          if (s.arranging) pickInForest(pick);
+          else if (pick.kind === "tree") showGift(pick.harvestNumber);
+        },
+        onAnchor: ({ x, y, hexWidth, tilePosition }) => {
           if (currentTreeLayout !== layout) return; // a newer render owns the scene now
           layout.baseCenterPx = x;
           layout.treeBottom = s.canvasHeight - y;
           layout.containerWidth = s.scene.clientWidth;
-          layout.frontWidth = trees.length ? hexWidth * 0.54 : Math.min(110, hexWidth * 0.8);
+          layout.frontWidth = trees.length || s.data.stage.index >= 3
+            ? hexWidth * 0.54 : Math.min(110, hexWidth * 0.8);
           sizeCurrentTree(layout.lastStage ?? s.data.stage.index);
+          renderMapButtons(trees, water, targets, tilePosition, hexWidth);
         },
       });
     });
+  }
+
+  function giftFor(data, number) {
+    const harvest = data.forest.find(tree => tree.harvestNumber === number);
+    return data.cosmetics?.find(item => item.type === harvest?.cosmeticEarned);
+  }
+
+  function renderCollection(data) {
+    if (!page) return;
+    const list = document.getElementById("harvest-gifts");
+    const count = (data.rewards || []).reduce((total, reward) => total + reward.count, 0);
+    document.getElementById("item-count").textContent = count + data.totalHarvests;
+    list.replaceChildren();
+    if (!data.totalHarvests) {
+      list.textContent = "Harvest your first tree to collect a forest gift.";
+      return;
+    }
+    const title = document.createElement("h3");
+    title.textContent = "Harvest gifts";
+    list.append(title);
+    for (const tree of [...data.forest].reverse()) {
+      const gift = giftFor(data, tree.harvestNumber);
+      if (!gift) continue;
+      const row = document.createElement("div");
+      row.className = "gift-row";
+      row.innerHTML = window.Art.badge(gift.type, 34);
+      const label = document.createElement("strong");
+      label.textContent = gift.label;
+      const link = document.createElement("button");
+      link.textContent = "Tree " + tree.harvestNumber;
+      link.onclick = () => {
+        const pin = forest3d.mapButtons?.querySelector('[data-tree="' + tree.harvestNumber + '"]');
+        if (!pin || forest3d.arranging || !pin.isConnected) return;
+        showGift(tree.harvestNumber);
+        pin.focus({ preventScroll: true });
+        forest3d.scene.scrollIntoView({ block: "center" });
+      };
+      row.append(label, link);
+      list.append(row);
+    }
+  }
+
+  function displayPins(visible) {
+    const s = forest3d;
+    s.showGifts = visible;
+    s.mapButtons.hidden = !visible;
+    const toggle = s.controls.querySelector(".gift-toggle");
+    toggle.textContent = visible ? "Hide gifts" : "Show gifts";
+    if (!visible) s.controls.querySelector(".tree-detail").hidden = true;
+  }
+
+  function showGift(number) {
+    const s = forest3d;
+    const gift = giftFor(s.data, number);
+    const detail = s.controls.querySelector(".tree-detail");
+    if (!gift || !detail) return;
+    displayPins(true);
+    for (const pin of s.mapButtons.querySelectorAll("[data-tree]")) {
+      pin.classList.toggle("chosen", Number(pin.dataset.tree) === number);
+    }
+    detail.hidden = false;
+    detail.innerHTML = window.Art.badge(gift.type, 32);
+    detail.append("Tree " + number + " · " + gift.label + " · " + gift.rarity);
+  }
+
+  // Real buttons follow the projected hexes, including at high zoom.
+  // The canvas still handles taps on the rest of each tree and tile.
+  function renderMapButtons(trees, water, targets, position, width) {
+    const s = forest3d;
+    const layer = s.mapButtons;
+    const active = document.activeElement;
+    const focused = active?.dataset.mapKey;
+    const focusTree = active?.dataset.tree;
+    layer.replaceChildren();
+    layer.inert = false;
+    layer.style.height = s.canvasHeight + "px";
+    const size = Math.min(34, Math.max(22, width * (s.arranging ? 0.37 : 0.26)));
+    function add(q, r, pick, label, art, offset = 0) {
+      const btn = document.createElement("button");
+      const { x, y } = position(q, r);
+      btn.type = "button";
+      btn.className = "map-pin " + pick.kind;
+      btn.dataset.mapKey = label;
+      btn.title = label;
+      btn.setAttribute("aria-label", label);
+      btn.style.cssText = `left:${x}px;top:${y + offset}px;width:${size}px;height:${size}px`;
+      btn.innerHTML = art;
+      btn.onclick = () => s.arranging ? pickInForest(pick) : showGift(pick.harvestNumber);
+      layer.append(btn);
+      if (focused === label) btn.focus({ preventScroll: true });
+      return btn;
+    }
+    for (const { q, r, harvestNumber: n } of trees) {
+      if (!Number.isInteger(q)) continue;
+      const gift = giftFor(s.data, n);
+      const selected = s.selected === n;
+      const label = s.arranging ? (selected ? "Put back tree " + n : s.selected ? "Swap with tree " + n : "Move tree " + n)
+        : "Tree " + n + (gift ? " · " + gift.label : "");
+      const pin = add(q, r, { kind: "tree", harvestNumber: n }, label,
+        s.arranging || !gift ? String(n) : window.Art.badge(gift.type, size - 3), width * (s.arranging ? .16 : -.64));
+      pin.dataset.tree = n;
+      if (Number(focusTree) === n) pin.focus({preventScroll: true});
+      pin.classList.toggle("chosen", selected);
+    }
+    if (!s.arranging) return;
+    if (s.pending) {
+      layer.inert = true;
+      s.controls.querySelector('[data-action="cancel"]')?.focus({preventScroll: true});
+      return;
+    }
+    for (const [q, r] of water) add(q, r, {kind: "water", q, r}, `Remove water at ${q}, ${r}`, "−");
+    for (const [q, r] of targets) add(q, r, {kind: "cell", q, r},
+      (s.selected ? "Move here" : "Add water") + ` at ${q}, ${r}`, s.selected ? "•" : "+");
   }
 
   function setForestZoom(zoom) {
@@ -1290,22 +1497,28 @@
     const s = forest3d;
     if (!s.controls) return;
     s.scene.classList.toggle("is-arranging", s.arranging);
-    s.scene.classList.toggle("has-model-tree", trees.length > 0 && s.data.stage.index >= 3);
+    s.scene.classList.toggle("has-model-tree", s.data.stage.index >= 3);
     $gardenBackdrop.classList.toggle("editing", s.arranging);
+    page?.classList.toggle("editing-forest", s.arranging);
+    for (const link of document.querySelectorAll(".gift-row button")) link.disabled = s.arranging;
     if (!trees.length) { s.controls.innerHTML = ""; return; }
     if (!s.arranging) {
       s.controls.onclick = null;
-      s.controls.innerHTML = '<button type="button" class="forest-arrange-btn">Edit your forest</button>';
+      s.controls.innerHTML = '<div class="forest-actions"><button type="button" class="forest-arrange-btn">Edit your forest</button><button type="button" class="gift-toggle"></button></div><div class="tree-detail" role="status" hidden></div>';
+      s.controls.querySelector(".gift-toggle").onclick = () => displayPins(!s.showGifts);
+      displayPins(s.showGifts);
       s.controls.querySelector("button").onclick = () => {
         s.arranging = true;
+        s.mapButtons.hidden = false;
+        $growthReplay.hidden = true;
         setForestZoom(1);
-        drawForest3D();
-        $gardenBackdrop.scrollIntoView({ block: "start" });
+        drawForest3D().then(() => s.mapButtons.querySelector("button")?.focus({ preventScroll: true }));
+        $gardenBackdrop.scrollIntoView({ block: "nearest" });
       };
       return;
     }
     const moving = s.selected != null;
-    const showActions = s.pending || moving;
+    const showActions = s.pending || moving || s.undo;
     const help = moving ? moveHelp(trees, water, s.selected, targets)
       : (targets.length ? "Tap a tree to move it or a blue space to add water." : "No more water fits. Tap a tree to move it.") +
         (water.length ? " Tap a stream or pool to remove water." : "");
@@ -1320,12 +1533,21 @@
         </div>
         <button data-action="done">Done</button>
       </div>
+      <p class="save-note">${isRealMode ? "Changes save automatically" : "Demo only"} · ${water.length}/${window.HexLayout.MAX_WATER} water tiles</p>
       <p class="edit-guide" role="status">${s.hint ? `<strong>${s.hint}</strong> ` : ""}${s.pending ? "" : help}</p>
-      ${showActions ? `<div class="edit-actions"><button data-action="cancel">${s.pending ? "Cancel" : "Cancel move"}</button>
-        ${s.pending ? '<button data-action="remove">Remove water</button>' : ""}</div>` : ""}`;
+      ${showActions ? `<div class="edit-actions">
+        ${s.pending || moving ? `<button data-action="cancel">${s.pending ? "Cancel" : "Cancel move"}</button>` : ""}
+        ${s.pending ? '<button data-action="remove">Remove water</button>' :
+          !moving && s.undo ? '<button data-action="undo">Undo last edit</button>' : ""}
+      </div>` : ""}`;
     s.controls.onclick = (event) => {
       const key = event.target.dataset.action;
       if (!key || s.busy) return;
+      if (key === "undo" && s.undo) {
+        const last = s.undo;
+        if (last.tree != null) return moveSelectedTree(last.q, last.r, last.tree, true);
+        return changeWater(last.q, last.r, last.add, true);
+      }
       if (key === "remove" && s.pending) {
         const { q, r } = s.pending;
         s.pending = null;
@@ -1344,6 +1566,7 @@
         return renderArrangeControls(trees, water, targets);
       }
       drawForest3D();
+      if (key === "done") s.controls.querySelector("button").focus({preventScroll: true});
     };
     if (focus) s.controls.querySelector(`[data-action="${focus}"]`)?.focus({ preventScroll: true });
   }
@@ -1379,7 +1602,8 @@
       s.pending = pick;
       s.hint = "Remove this water tile?" +
         (result.dried ? ` This also removes ${result.dried} disconnected water tile${result.dried === 1 ? "" : "s"}.` : "") +
-        (moved ? ` ${moved} tree${moved === 1 ? "" : "s"} will move back to the forest.` : "");
+        (moved ? ` ${moved} tree${moved === 1 ? "" : "s"} will move back to the forest.` : "") +
+        (moved || result.dried ? " This can’t be undone." : "");
     } else if (pick.kind === "tree") {
       if (s.selected != null && pick.harvestNumber !== s.selected) {
         const other = forestTrees(s.data).find(t => t.harvestNumber === pick.harvestNumber);
@@ -1394,20 +1618,23 @@
     drawForest3D();
   }
 
-  async function moveSelectedTree(q, r) {
+  async function moveSelectedTree(q, r, tree = forest3d.selected, undo = false) {
     const s = forest3d;
-    const result = window.HexLayout.applyMove(forestTrees(s.data), s.selected, q, r, forestWater(s.data));
+    const trees = forestTrees(s.data);
+    const from = trees.find(t => t.harvestNumber === tree);
+    const result = window.HexLayout.applyMove(trees, tree, q, r, forestWater(s.data));
     if (!result.ok) {
       s.hint = `Can't go there: ${result.reason}.`;
       return drawForest3D();
     }
     if (isRealMode) {
       s.busy = true;
+      s.controls.querySelector(".edit-guide").textContent = "Saving…";
       try {
         const res = await gardenFetch("/forest/move", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ harvestNumber: s.selected, q, r }),
+          body: JSON.stringify({ harvestNumber: tree, q, r }),
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.message || `HTTP ${res.status}`);
@@ -1423,12 +1650,13 @@
       for (const t of result.trees) demoCells.set(t.harvestNumber, { q: t.q, r: t.r });
     }
     s.selected = null;
-    s.hint = result.swapWith ? "Trees swapped." : "Tree moved.";
+    s.undo = undo ? null : { tree, q: from.q, r: from.r };
+    s.hint = undo ? "Edit undone." : result.swapWith ? "Trees swapped." : "Tree moved.";
     drawForest3D();
   }
 
   // Add water to an empty spot (add) or turn a water tile back into an empty spot.
-  async function changeWater(q, r, add) {
+  async function changeWater(q, r, add, undo = false) {
     const s = forest3d;
     const trees = forestTrees(s.data), water = forestWater(s.data);
     const check = add ? window.HexLayout.checkAddWater(trees, water, q, r) : window.HexLayout.removeWater(trees, water, q, r);
@@ -1440,6 +1668,7 @@
     let dried = add ? 0 : check.dried;
     if (isRealMode) {
       s.busy = true;
+      s.controls.querySelector(".edit-guide").textContent = "Saving…";
       try {
         const res = await gardenFetch("/forest/water", {
           method: "POST",
@@ -1464,7 +1693,10 @@
         demoCells.set(t.harvestNumber, { q: t.q, r: t.r });
       }
     }
-    s.hint = add ? "Water added." : dried ? `${dried + 1} water tiles removed.` : "Water removed.";
+    // A single inverse request is safe only if no other tiles were changed.
+    const relocated = !add && window.HexLayout.assignDefaults(trees, next).changed.length > 0;
+    s.undo = undo || dried || relocated ? null : { q, r, add: !add };
+    s.hint = undo ? "Edit undone." : add ? "Water added." : dried ? `${dried + 1} water tiles removed.` : "Water removed.";
     drawForest3D();
   }
 
@@ -1482,7 +1714,18 @@
   // ── Harvest Button ──
   function renderHarvestButton(data) {
     if (!$harvestSection || !$harvestBtn) return;
+    $harvestBtn.setAttribute("aria-label", "Harvest your fully grown tree");
     $harvestSection.style.visibility = ""; // undo the growth replay's temporary hide
+    if (!isRealMode && demoHarvests >= Number($demoHarvestsSlider.max) && data.canHarvest) {
+      $harvestSection.style.display = "";
+      $harvestBtn.disabled = true;
+      $harvestBtn.textContent = "Demo forest full";
+      $harvestBtn.setAttribute("aria-label", "Demo forest full");
+      page.querySelector(".app-subtitle").textContent = "You’ve reached the demo limit of 12 trees. Try another layout in Demo settings.";
+      $harvestSection.querySelector(".harvest-hint").textContent = "Choose fewer trees in Demo settings to try a harvest.";
+      return;
+    }
+    $harvestSection.querySelector(".harvest-hint").textContent = "Your next seed starts at 0 points. You keep your streak, forest and rewards.";
     if (data.canHarvest) {
       $harvestSection.style.display = "";
       $harvestBtn.disabled = false;
@@ -1507,6 +1750,7 @@
     { type: "fairy_lantern", label: "Fairy Lantern", rarity: "rare" },
   ];
   function demoHarvest() {
+    demoAfterHarvest = currentData;
     const harvestNumber = demoHarvests + 1;
     demoHarvests = Math.min(harvestNumber, parseInt($demoHarvestsSlider.max, 10));
     $demoHarvestsSlider.value = demoHarvests;
@@ -1520,6 +1764,8 @@
   function setupHarvestButton() {
     if (!$harvestBtn || !$harvestContinue) return; // embed.html has no harvest UI
     $harvestBtn.addEventListener("click", async () => {
+      if (forest3d.busy || forest3d.arranging) return;
+      document.querySelector(".harvest-error").hidden = true;
       if (!isRealMode) { demoHarvest(); return; }
       $harvestBtn.disabled = true;
       $harvestBtn.textContent = "Harvesting…";
@@ -1533,15 +1779,22 @@
         console.error("Harvest failed:", err);
         $harvestBtn.disabled = false;
         $harvestBtn.textContent = "Harvest Your Tree";
-        alert("Oops — something went wrong. Please try again!");
+        const error = document.querySelector(".harvest-error");
+        error.hidden = false;
+        error.textContent = "We couldn’t confirm your harvest. ";
+        const refresh = document.createElement("button");
+        refresh.textContent = "Check my garden";
+        refresh.onclick = () => { error.hidden = true; fetchAndRender(0); };
+        error.appendChild(refresh);
       }
     });
 
-    $harvestContinue.addEventListener("click", () => {
-      $harvestOverlay.style.display = "none";
-      $harvestOverlay.setAttribute("aria-hidden", "true");
-      // Reload with fresh data
-      fetchAndRender(0);
+    $harvestContinue.onclick = () => $harvestOverlay.close();
+    $harvestOverlay.addEventListener("close", async () => {
+      $harvestBtn.disabled = true;
+      await fetchAndRender(0);
+      page?.scrollIntoView({ block: "start" });
+      page?.querySelector(".forest-arrange-btn")?.focus({ preventScroll: true });
     });
   }
 
@@ -1550,12 +1803,12 @@
     $harvestEmoji.innerHTML         = window.Art ? window.Art.icon("harvest", 54) : "";
     $harvestSub.textContent         = `Tree #${result.harvestNumber} added to your forest!`;
     $harvestCosmeticIcon.innerHTML  = window.Art ? window.Art.badge(cosmetic.type, 54) : "";
-    $harvestCosmeticLabel.textContent = `You earned: ${cosmetic.label}!`;
+    $harvestCosmeticLabel.textContent = `You collected ${cosmetic.label}`;
     $harvestCosmeticRarity.textContent = cosmetic.rarity;
     $harvestCosmeticRarity.style.color = RARITY_COLORS[cosmetic.rarity] || "inherit";
 
-    $harvestOverlay.style.display = "";
-    $harvestOverlay.setAttribute("aria-hidden", "false");
+    $harvestOverlay.showModal();
+    $harvestContinue.focus();
 
     // Burst animation
     $harvestEmoji.style.animation = "none";
@@ -1567,6 +1820,7 @@
   // ── Stage Selector (Demo) ──
   function buildStageSelector() {
     if (!window.AlmondTree) return;
+    if (isRealMode) return;
     const stages = window.AlmondTree.stages;
     $stageSelector.innerHTML = stages.map((s, i) => `
       <div class="stage-dot-wrapper" data-stage="${i}" role="button" tabindex="0" aria-label="Preview ${s.name}">
@@ -1591,6 +1845,26 @@
 
   function setupDemoControls() {
     if (!$demoHarvestsSlider) return;
+    const dialog = document.getElementById("demo-controls");
+    const launcher = page.querySelector(".preview-link");
+    launcher.hidden = page.querySelector(".demo-notice").hidden = false;
+    launcher.onclick = () => dialog.showModal();
+    document.getElementById("demo-close").onclick = () => dialog.close();
+    dialog.querySelectorAll("[data-sample]").forEach(button => {
+      button.onclick = () => {
+        const [stage, count] = button.dataset.sample.split(",").map(Number);
+        demoFirstVisit = !count;
+        demoHarvests = count;
+        demoAfterHarvest = null;
+        demoWater = [];
+        demoCells.clear();
+        demoStreakState = "lit";
+        dialog.querySelectorAll("[data-state]").forEach(b => b.classList.toggle("active", b.dataset.state === "lit"));
+        $demoHarvestsSlider.value = $demoHarvestsCount.textContent = count;
+        dialog.close();
+        fetchAndRender(stage);
+      };
+    });
     // Dragging fires "input" on every pixel of movement — far more often
     // than there's any point re-fetching. Coalesce with a short timer rather
     // than requestAnimationFrame: rAF is paused while the tab is hidden/
@@ -1598,12 +1872,16 @@
     // state; setTimeout keeps firing regardless of tab visibility.
     let renderTimer = null;
     $demoHarvestsSlider.addEventListener("input", () => {
+      demoWater = [];
+      demoCells.clear();
+      demoFirstVisit = false;
+      demoAfterHarvest = null;
       demoHarvests = parseInt($demoHarvestsSlider.value, 10);
       $demoHarvestsCount.textContent = demoHarvests;
       if (renderTimer) return;
       renderTimer = setTimeout(() => {
         renderTimer = null;
-        fetchAndRender(currentStage >= 0 ? currentStage : 0);
+        fetchAndRender(currentData?.stage.index ?? 0);
       }, 16);
     });
 
@@ -1618,6 +1896,7 @@
         if (fromPoints >= currentData.points) return;
         const threeDaysAgo = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 19).replace("T", " ");
         const fromStreak = Math.max(0, currentData.streak - 3);
+        dialog.close();
         playGrowthReplay(currentData, { fromPoints, fromStreak, harvestedSince: 0, at: threeDaysAgo }, ++renderRequestId);
       });
     }
@@ -1627,6 +1906,7 @@
       $greetBtn.addEventListener("click", () => {
         if (!currentData) return;
         ++renderRequestId; // cancel any replay still stepping
+        dialog.close();
         playGreeting(currentData, true);
       });
     }
@@ -1637,9 +1917,10 @@
       $streakStates.addEventListener("click", (e) => {
         const btn = e.target.closest("button[data-state]");
         if (!btn) return;
+        demoFirstVisit = false;
         demoStreakState = btn.dataset.state;
         $streakStates.querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
-        fetchAndRender(currentStage >= 0 ? currentStage : 0);
+        fetchAndRender(currentData?.stage.index ?? 0);
       });
     }
   }
@@ -1647,6 +1928,7 @@
   function updateStageSelector(activeIndex) {
     const wrappers = $stageSelector.querySelectorAll(".stage-dot-wrapper");
     wrappers.forEach((w, i) => {
+      w.setAttribute("aria-pressed", i === activeIndex);
       w.classList.toggle("active", i === activeIndex);
       w.classList.toggle("passed", i < activeIndex);
     });
@@ -1656,13 +1938,13 @@
   function updateParticles(stageIndex) {
     if (particleInterval) { clearInterval(particleInterval); particleInterval = null; }
     $particleContainer.innerHTML = "";
-    if (!window.AlmondTree) return;
+    if (!window.AlmondTree || !page || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const stageData = window.AlmondTree.stages[stageIndex];
     if (!stageData) return;
     const type = stageData.particleType;
     if (!type) return;
     particleInterval = setInterval(() => {
-      if ($particleContainer.children.length > 25) return;
+      if (document.hidden || $particleContainer.children.length > 25) return;
       spawnParticle(type);
     }, 800);
     for (let i = 0; i < 5; i++) setTimeout(() => spawnParticle(type), i * 200);

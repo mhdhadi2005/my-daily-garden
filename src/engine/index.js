@@ -244,6 +244,7 @@ function creditReferrals({ subscriber, totalReferrals }) {
 }
 
 module.exports = {
+  clicksToday,
   gardenLink,
   getOrCreateSubscriber,
   recordClick,

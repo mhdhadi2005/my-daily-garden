@@ -671,7 +671,7 @@ async function render(container, { trees = [], plots = [], water = [], arranging
     canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; });
     canvas.addEventListener("pointercancel", () => { down = null; });
     canvas.addEventListener("pointerup", (e) => {
-      if (!down || !view.arranging || !view.onPick) return;
+      if (!down || !view.onPick) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       down = null;
       if (moved > 10) return;
@@ -779,7 +779,7 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   view.arranging = arranging;
   // Keep the camera steady when the blue spaces become a smaller set of gold ones.
   view.frameCells = frameCells;
-  view.renderer.domElement.style.cursor = arranging ? "pointer" : "";
+  view.renderer.domElement.style.cursor = arranging || shown.length ? "pointer" : "";
 
   const extent = 16; // the shadow camera covers the largest forest (ring 5)
   view.key.position.set(-extent, extent * 1.8, extent);
@@ -789,7 +789,7 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   container.setAttribute("role", "img");
   container.setAttribute("aria-label", shown.length
     ? `Your forest: ${shown.map((t) => t.label).join(", ")}.`
-    : "Your forest: empty meadow plots waiting for your first harvested tree.");
+    : "Your growing tree and meadow plots for future harvests.");
   fit(container, view);
   animate(view, performance.now()); // posed even where motion is switched off
   draw(view);
@@ -856,7 +856,10 @@ function fit(container, view) {
   const top = 0.2;
   const c = project(new THREE.Vector3(0, top, 0.35));
   const l = project(new THREE.Vector3(-1.5, top, 0)), r = project(new THREE.Vector3(1.5, top, 0));
-  if (view.onAnchor) view.onAnchor({ x: c.x, y: c.y, hexWidth: r.x - l.x });
+  if (view.onAnchor) view.onAnchor({
+    x: c.x, y: c.y, hexWidth: r.x - l.x,
+    tilePosition: (q, r) => project(hexToWorld(q, r).setY(top)),
+  });
 }
 
 function draw(view) {

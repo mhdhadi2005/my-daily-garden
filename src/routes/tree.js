@@ -1,6 +1,7 @@
 const express = require("express");
 const { resolvePassParam, createPass } = require("../engine/pass");
 const { db } = require("../db");
+const { clicksToday } = require("../engine");
 const { STAGES, COSMETICS, stageForPoints, POINT_VALUES, streakStatus } = require("../engine/config");
 const { loadForest, moveTree, setWater, readWater } = require("../engine/forest");
 
@@ -68,6 +69,7 @@ router.get("/api/tree/:beehiivSubscriberId", (req, res) => {
     nextStage:        nextStage ? { name: nextStage.name, pointsNeeded: nextStage.need - sub.points } : null,
     rewards,
     totalClicks:      clickCount.n,
+    countedClicksToday: clicksToday(sub.id),
     totalOpens:       openCount.n,
     stageProgress,
     // Forest / prestige data

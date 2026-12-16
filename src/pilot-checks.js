@@ -237,6 +237,33 @@ const garden = (base, p, pass, options = {}) =>
     const badJson = await fetch(`${A.base}/api/garden/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{not json" });
     const badText = await badJson.text();
     check("a malformed JSON body gets a short error, never a stack trace", badJson.status === 400 && !/ at |node_modules|Error:/.test(badText), badText.slice(0, 60));
+    section("Harvest and saved forest");
+    const fixture = new DatabaseSync(path.join(TMP, "secured.db"));
+    const postGarden = (action, body) => garden(A.base, "me/" + action, bobPass,
+      { method: "POST", body: JSON.stringify(body) });
+    try {
+      fixture.prepare("UPDATE subscribers SET points=1960 WHERE beehiiv_subscriber_id=?").run(BOB);
+      const before = (await garden(A.base, "me", bobPass)).body;
+      check("today’s counted links are visible", before.countedClicksToday > 0 && before.countedClicksToday <= before.pointValues.dailyClickCap);
+      fixture.exec("CREATE TRIGGER fail_gift BEFORE INSERT ON forest_cosmetics BEGIN SELECT RAISE(ABORT, 'test gift failure'); END");
+      const failed = await postGarden("harvest");
+      fixture.exec("DROP TRIGGER fail_gift");
+      const intact = (await garden(A.base, "me", bobPass)).body;
+      check("a failed gift leaves points and forest intact", failed.status === 500 && intact.points === 1960 &&
+        intact.forest.length === before.forest.length && intact.cosmetics.length === before.cosmetics.length);
+      const result = await postGarden("harvest");
+      const after = (await garden(A.base, "me", bobPass)).body;
+      check("harvest keeps streak and binds gift to tree", result.status === 200 && after.points === 0 &&
+        after.streak === before.streak && after.forest.length === before.forest.length + 1 &&
+        after.forest.at(-1).cosmeticEarned === result.body.cosmeticEarned.type && after.cosmetics.length === after.forest.length);
+      check("a second harvest cannot duplicate the gift", (await postGarden("harvest")).status === 400);
+      const move = await postGarden("forest/move", { harvestNumber: 1, q: 0, r: 1 });
+      const pool = await postGarden("forest/water", { q: 0, r: 2, add: true });
+      const loaded = (await garden(A.base, "me", bobPass)).body;
+      check("tree and water survive a fresh visit", move.status === 200 && pool.status === 200 &&
+        loaded.forest[0].hex.r === 1 && loaded.forestWater.some(([q,r]) => q === 0 && r === 2));
+      check("water removal succeeds", (await postGarden("forest/water", { q: 0, r: 2, add: false })).body.water.length === 0);
+    } finally { fixture.close(); }
     db.close();
   } catch (err) {
     console.error(err);

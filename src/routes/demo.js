@@ -16,7 +16,7 @@ const DEMO_COSMETICS = [
   { type: "fairy_lantern", label: "Fairy Lantern", icon: "🏮", rarity: "rare"  },
 ];
 
-const MAX_DEMO_HARVESTS = 12; // the demo slider goes to 9
+const MAX_DEMO_HARVESTS = 12;
 
 router.get("/api/demo/tree", (req, res) => {
   let stageIndex = parseInt(req.query.stage || 0, 10);
@@ -78,6 +78,7 @@ router.get("/api/demo/tree", (req, res) => {
     nextStage:        nextStageInfo ? { name: nextStageInfo.name, pointsNeeded: Math.max(0, nextStageInfo.need - points) } : null,
     rewards,
     totalClicks,
+    countedClicksToday: streakState === "lit" && streak > 0 ? Math.min(POINT_VALUES.dailyClickCap, 1 + stageIndex % 5) : 0,
     totalOpens,
     stageProgress,
     // Forest / prestige

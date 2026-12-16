@@ -18,17 +18,22 @@
   <!-- Particle container for floating effects -->
   <div class="particle-container" id="particles"></div>
 
-  <div class="app-container">
+  <main class="app-container garden-page" aria-busy="true">
 
     <!-- Header -->
     <header class="app-header">
-      <h1 class="app-title">My Daily Garden</h1>
-      <p class="app-subtitle">Open the 10almonds newsletter and click links to earn points. Each tree you finish joins your forest, where you can move trees and add water.</p>
+      <div class="brand"><span data-icon="sprout" data-icon-size="36"></span>
+        <div><span class="publisher">10almonds</span><h1 class="app-title">My Daily Garden</h1></div>
+      </div>
+      <p class="app-subtitle">Open the 10almonds newsletter and click links to grow your tree. Harvest it to start a forest you can arrange.</p>
+      <button class="preview-link" type="button" hidden>Demo settings</button>
     </header>
 
     <!-- "Grown since your last visit" banner, shown during the growth replay -->
     <div class="growth-replay" id="growth-replay" role="status" aria-live="polite" hidden></div>
 
+    <div class="garden-layout">
+    <section class="forest-panel" aria-label="Your forest">
     <!-- Unified Garden Scene: main tree (hero) + forest shelf of past harvests + critters -->
     <div class="garden-scene" id="garden-scene">
       <!-- Main growing tree (hero, always shown) -->
@@ -43,29 +48,18 @@
       <div class="garden-critters" id="garden-critters"></div>
     </div>
 
+    <p class="demo-notice" hidden>Demo garden · Changes reset on refresh</p>
+    </section>
+    <section class="reader-panel" aria-label="Your progress">
     <!-- Harvest Button (only shown at max stage) -->
     <div class="harvest-section" id="harvest-section" style="display:none">
       <button class="harvest-btn" id="harvest-btn" aria-label="Harvest your fully grown tree">
         Harvest Your Tree
       </button>
-      <p class="harvest-hint">Your tree is fully grown! Harvest it to add it to your forest and start a new one.</p>
+      <p class="harvest-hint">Harvest to add this tree to your forest. Your next seed starts at 0 points. You keep your streak and rewards.</p>
     </div>
 
-    <!-- Harvest Celebration Overlay -->
-    <div class="harvest-overlay" id="harvest-overlay" style="display:none" aria-hidden="true">
-      <div class="harvest-celebration">
-        <div class="harvest-celebration-emoji" id="harvest-emoji" data-icon="harvest" data-icon-size="54"></div>
-        <h2 class="harvest-celebration-title">Tree Harvested!</h2>
-        <p class="harvest-celebration-sub" id="harvest-sub">Your tree joins the forest…</p>
-        <div class="harvest-cosmetic-reveal" id="harvest-cosmetic">
-          <span class="harvest-cosmetic-icon" id="harvest-cosmetic-icon"></span>
-          <span class="harvest-cosmetic-label" id="harvest-cosmetic-label">You earned a Fox!</span>
-          <span class="harvest-cosmetic-rarity" id="harvest-cosmetic-rarity">common</span>
-        </div>
-        <button class="harvest-continue-btn" id="harvest-continue">Continue Growing</button>
-      </div>
-    </div>
-
+    <p class="harvest-error" role="alert" hidden></p>
     <!-- Hidden legacy elements (needed by JS refs) -->
     <div id="forest-section" style="display:none"></div>
     <div id="forest-scene" style="display:none"></div>
@@ -74,15 +68,16 @@
     <div id="cosmetics-grid" style="display:none"></div>
 
 
+    <p class="loading-note" role="status">Opening your garden…</p>
     <!-- First visit: shown instead of the stats until the reader has any activity -->
     <div class="welcome-card" id="welcome-card" hidden>
-      <p class="welcome-title">Welcome to your garden</p>
-      <p class="welcome-text">Your first tree starts as a seed. Open today’s newsletter to earn your first points.</p>
+      <p class="welcome-title">Your first seed is planted</p>
+      <p class="welcome-text">Open today’s newsletter for 2 points. Click a link for 10 more and start your streak.</p>
     </div>
 
     <!-- Stats Grid -->
 
-    <div class="stats-grid">
+    <div class="stats-grid" hidden>
       <div class="stat-card" id="stat-streak">
         <span class="stat-icon" data-icon="flame"></span>
         <div class="stat-value" id="streak-value">0</div>
@@ -127,7 +122,7 @@
         <span class="progress-label-current" id="progress-current"></span>
         <span class="progress-label-next" id="progress-next"></span>
       </div>
-      <div class="progress-bar-track">
+      <div class="progress-bar-track" role="progressbar" aria-label="Progress to next stage" aria-valuemin="0" aria-valuemax="100">
         <div class="progress-bar-fill" id="progress-fill" style="width: 0%"></div>
       </div>
       <p class="progress-points" id="progress-points"></p>
@@ -136,6 +131,23 @@
     <!-- What the lights around the tree mean (one per streak day) -->
     <p class="streak-hint" id="streak-hint" hidden></p>
 
+    <details class="collection">
+      <summary><span data-icon="gift" data-icon-size="19"></span>My collection <span id="item-count"></span><span class="guide-chevron" aria-hidden="true"></span></summary>
+      <div id="harvest-gifts"></div>
+    <!-- Rewards Shelf -->
+
+    <div class="rewards-section" id="rewards-section">
+      <div class="rewards-header">
+        <span class="rewards-title"><span class="title-icon" data-icon="gift" data-icon-size="19"></span>Newsletter finds</span>
+        <span class="rewards-count" id="rewards-count"></span>
+      </div>
+      <p class="reward-help">Your first five link clicks each day can unlock collectibles. They don’t affect points.</p>
+      <div class="rewards-grid" id="rewards-grid">
+        <p class="rewards-empty">Click newsletter links to earn rewards!</p>
+      </div>
+    </div>
+
+    </details>
     <!-- Ways to Earn Points Guide -->
     <details class="points-guide-section" id="points-guide-section">
       <summary class="points-guide-header">
@@ -185,22 +197,29 @@
       </div>
     </details>
 
-    <!-- Rewards Shelf -->
 
-    <div class="rewards-section" id="rewards-section">
-      <div class="rewards-header">
-        <span class="rewards-title"><span class="title-icon" data-icon="gift" data-icon-size="19"></span>Rewards Collected</span>
-        <span class="rewards-count" id="rewards-count"></span>
-      </div>
-      <p class="reward-help">Each of your first five newsletter link clicks a day gives you a chance to collect an item. These are keepsakes. They don’t change your points or tree growth.</p>
-      <div class="rewards-grid" id="rewards-grid">
-        <p class="rewards-empty">Click newsletter links to earn rewards!</p>
-      </div>
+    </section>
     </div>
 
+    <!-- Harvest Celebration Overlay -->
+    <dialog class="harvest-overlay" id="harvest-overlay" aria-labelledby="harvest-title">
+      <div class="harvest-celebration">
+        <div class="harvest-celebration-emoji" id="harvest-emoji" data-icon="harvest" data-icon-size="54"></div>
+        <h2 id="harvest-title" class="harvest-celebration-title">Tree Harvested!</h2>
+        <p class="harvest-celebration-sub" id="harvest-sub">Your tree joins the forest…</p>
+        <div class="harvest-cosmetic-reveal" id="harvest-cosmetic">
+          <span class="harvest-cosmetic-icon" id="harvest-cosmetic-icon"></span>
+          <span class="harvest-cosmetic-label" id="harvest-cosmetic-label">You earned a Fox!</span>
+          <span class="harvest-cosmetic-rarity" id="harvest-cosmetic-rarity">common</span>
+        </div>
+        <button class="harvest-continue-btn" id="harvest-continue">See my forest</button>
+      </div>
+    </dialog>
     <!-- Demo Stage Selector -->
-    <div class="demo-controls" id="demo-controls">
-      <div class="demo-label">Demo preview — two separate settings below</div>
+    <dialog class="demo-controls" id="demo-controls" aria-labelledby="demo-title">
+      <div class="demo-top"><h2 id="demo-title">Demo settings</h2><button type="button" id="demo-close">Done</button></div>
+      <p class="demo-control-hint">Try a sample garden. Your changes last until you refresh.</p>
+      <div class="sample-buttons"><button data-sample="0,0">First visit</button><button data-sample="9,4">Four trees</button><button data-sample="13,4">Ready to harvest</button></div>
 
       <div class="demo-control-block">
         <div class="demo-control-title">1. Your current tree's stage</div>
@@ -210,10 +229,10 @@
 
       <div class="demo-control-block">
         <div class="demo-control-title">2. Trees already harvested</div>
-        <p class="demo-control-hint">How many finished trees sit in your forest behind it.</p>
+        <p class="demo-control-hint">Changing this number resets the demo layout.</p>
         <div class="demo-forest-controls">
           <label class="demo-forest-label">
-            <input type="range" id="demo-harvests-slider" min="0" max="9" value="0" class="demo-slider">
+            <input type="range" id="demo-harvests-slider" min="0" max="12" value="0" class="demo-slider">
             <span id="demo-harvests-count">0</span> harvested
           </label>
         </div>
@@ -232,18 +251,18 @@
         <div class="demo-control-title">4. Today's streak</div>
         <p class="demo-control-hint">Every day in a row puts a firefly on the tree; every full week becomes a lantern.</p>
         <div class="demo-streak-states" id="demo-streak-states" role="group" aria-label="Streak state">
-          <button type="button" data-state="lit" class="active">Read today</button>
+          <button type="button" data-state="lit" class="active">Clicked today</button>
           <button type="button" data-state="waiting">Not yet today</button>
           <button type="button" data-state="broken">Missed a day</button>
         </div>
       </div>
-    </div>
+    </dialog>
 
     <!-- Footer -->
     <footer class="app-footer">
       <p>Powered by <a href="https://10almonds.com" target="_blank" rel="noopener">10almonds</a></p>
     </footer>
-  </div>
+  </main>
 
   <script src="artwork.js"></script>
   <script src="tree-stages.js"></script>

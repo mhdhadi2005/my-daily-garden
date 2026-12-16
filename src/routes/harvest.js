@@ -38,20 +38,30 @@ router.post("/api/tree/:beehiivSubscriberId/harvest", (req, res) => {
   const harvestNumber = (sub.total_harvests || 0) + 1;
   const cosmetic = rollHarvestCosmetic(harvestNumber);
 
-  // Record harvest
-  db.prepare(
-    "INSERT INTO harvests (subscriber_id, harvest_number, points_at_harvest, cosmetic_earned) VALUES (?, ?, ?, ?)"
-  ).run(sub.id, harvestNumber, sub.points, cosmetic.type);
+  // A failed gift or layout save must leave the fully grown tree intact.
+  let forest;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // Record harvest
+    db.prepare(
+      "INSERT INTO harvests (subscriber_id, harvest_number, points_at_harvest, cosmetic_earned) VALUES (?, ?, ?, ?)"
+    ).run(sub.id, harvestNumber, sub.points, cosmetic.type);
 
-  // Record cosmetic in forest
-  db.prepare(
-    "INSERT INTO forest_cosmetics (subscriber_id, cosmetic_type, earned_from_harvest) VALUES (?, ?, ?)"
-  ).run(sub.id, cosmetic.type, harvestNumber);
+    // Record cosmetic in forest
+    db.prepare(
+      "INSERT INTO forest_cosmetics (subscriber_id, cosmetic_type, earned_from_harvest) VALUES (?, ?, ?)"
+    ).run(sub.id, cosmetic.type, harvestNumber);
 
-  // Reset points, keep streak + longest_streak intact
-  db.prepare(
-    "UPDATE subscribers SET points = 0, total_harvests = ? WHERE id = ?"
-  ).run(harvestNumber, sub.id);
+    // Reset points, keep streak + longest_streak intact
+    db.prepare(
+      "UPDATE subscribers SET points = 0, total_harvests = ? WHERE id = ?"
+    ).run(harvestNumber, sub.id);
+    forest = loadForest(sub.id);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 
   // Sync back to Beehiiv: tree resets to Seed, keep streak
   syncSubscriberStats(sub.beehiiv_subscriber_id, {
@@ -59,9 +69,6 @@ router.post("/api/tree/:beehiivSubscriberId/harvest", (req, res) => {
     streak: sub.streak,
     tree_stage: STAGES[0].name, // "Seed"
   }).catch((err) => console.error("[harvest] beehiiv sync failed:", err));
-
-  // Pull the full forest history to return (the new tree gets its hex here)
-  const forest = loadForest(sub.id);
 
   const cosmetics = db
     .prepare("SELECT cosmetic_type FROM forest_cosmetics WHERE subscriber_id = ?")
