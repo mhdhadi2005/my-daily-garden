@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Forest friends · My Daily Garden</title>
+  <link rel="stylesheet" href="animals.css">
+  <script type="importmap">{"imports":{"three":"./forest3d/vendor/three.module.js"}}</script>
+</head>
+<body>
+<svg aria-hidden="true" width="0" height="0" style="position:absolute">
+  <defs>
+    <symbol id="giraffe" viewBox="0 0 80 80">
+      <g fill="#ffbd39" stroke="#8d4c22" stroke-width="2.5">
+        <path d="M28 26L25 10M52 26L55 10" stroke-width="6"/>
+        <circle fill="#8d4c22" cx="24" cy="9" r="5"/><circle fill="#8d4c22" cx="56" cy="9" r="5"/>
+        <path d="M21 35Q6 36 4 19Q18 16 26 28M58 35Q74 36 76 19Q62 16 54 28"/>
+        <rect x="16" y="17" width="48" height="53" rx="20"/>
+        <rect fill="#ffe1a1" x="16" y="44" width="48" height="28" rx="14"/>
+      </g>
+      <path d="M32 19Q41 14 49 19L45 28L36 29Z M17 34L23 38L17 45Z M63 34L57 38L63 45Z" fill="#c57421"/>
+      <g fill="#3e291c"><circle cx="29" cy="38" r="3.6"/><circle cx="51" cy="38" r="3.6"/><circle cx="31" cy="54" r="2.3"/><circle cx="49" cy="54" r="2.3"/></g>
+      <path d="M34 61Q40 68 46 61" fill="none" stroke="#8d4c22" stroke-width="2.5" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="sheep" viewBox="0 0 80 80">
+      <path fill="#fffdf1" stroke="#d6c7ab" stroke-width="2" d="M14 49Q0 37 12 27Q9 15 23 15Q27 3 40 10Q53 3 57 15Q71 15 68 27Q80 37 66 49Q75 64 57 64Q50 78 40 71Q27 79 23 64Q5 66 14 49Z"/>
+      <g fill="#59413d"><ellipse cx="40" cy="46" rx="21" ry="24"/><ellipse cx="16" cy="38" rx="13" ry="7" transform="rotate(-24 16 38)"/><ellipse cx="64" cy="38" rx="13" ry="7" transform="rotate(24 64 38)"/></g>
+      <g fill="#fffdf1"><circle cx="27" cy="24" r="10"/><circle cx="53" cy="24" r="10"/><circle cx="40" cy="23" r="11"/><circle cx="31" cy="42" r="4"/><circle cx="49" cy="42" r="4"/></g>
+      <g fill="#201c20"><circle cx="31" cy="42" r="2.5"/><circle cx="49" cy="42" r="2.5"/></g>
+      <path d="M35 51Q40 49 45 51L40 56Z" fill="#ffb5a1"/><path d="M34 58Q40 64 46 58" fill="none" stroke="#fff0cf" stroke-width="2" stroke-linecap="round"/>
+    </symbol>
+  </defs>
+</svg>
+<main>
+  <header>
+    <div class="brand"><span data-icon="sprout"></span><div><small>10almonds</small>My Daily Garden</div></div>
+    <span class="demo">Animal care demo</span>
+    <button id="reset" type="button">↺ Restart</button>
+  </header>
+  <div class="layout">
+    <section class="meadow" aria-label="Animal meadow">
+      <div class="basket"><span data-icon="sprout"></span><b id="stock">0 bundles</b></div>
+      <div id="scene">
+        <div id="fallback">
+          <div id="trees"></div>
+          <svg><use href="#giraffe"/></svg><svg><use href="#sheep"/></svg>
+        </div>
+      </div>
+      <div id="reaction" aria-hidden="true"></div>
+      <p id="news" role="status"></p>
+    </section>
+    <section class="panel">
+      <div class="day"><small id="day">Day 1 of 3</small><div id="steps" aria-hidden="true"><i></i><i></i><i></i></div></div>
+      <h1>Forest friends</h1>
+      <p id="guide"></p>
+      <button id="action"></button>
+      <div id="friends"></div>
+      <div id="reward"><span id="butterfly"></span><div><b>Butterfly garden</b><p id="goal"></p></div></div>
+    </section>
+  </div>
+  <footer>Interactive preview · Uses sample emails and leaves your real garden untouched.</footer>
+</main>
+<script src="artwork.js"></script>
+<script src="animals.js"></script>
+</body>
+</html>
