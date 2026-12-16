@@ -12,6 +12,7 @@
    run  npm run build:forest
    =================================================================== */
 
+import { harvestModel } from "./gifts.js";
 import * as THREE from "three";
 import { GLTFLoader } from "./vendor/loaders/GLTFLoader.js";
 
@@ -114,6 +115,7 @@ async function referenceKit() {
       }
       return tile;
     },
+    gift: type => harvestModel(type, animals),
     pond: () => pond.clone(),
     // The rocks a river's source pours out of. open: bare on one side (the model's -z), for a river that turns that way.
     falls: falls ? (open = false) => ((open && fallsOpen) || falls).clone() : null,
@@ -639,7 +641,7 @@ function bareTile(tile) {
 //   the canvas's top-left, so app.js can stand the growing tree on it.
 // onPick({ kind: "tree", harvestNumber } | { kind: "water", q, r } | { kind: "cell", q, r } | { kind: "none" })
 //   — a tap on the forest while arranging.
-async function render(container, { trees = [], plots = [], water = [], arranging = false, growth = 0, growingTree = null, replayStart = null, selected = null, targets = [], frameCells = [], pendingWater = null, targetStyle = "tree", onAnchor, onPick } = {}) {
+async function render(container, { trees = [], showGifts = true, plots = [], water = [], arranging = false, growth = 0, growingTree = null, replayStart = null, selected = null, targets = [], frameCells = [], pendingWater = null, targetStyle = "tree", onAnchor, onPick } = {}) {
   const k = await loadKit();
 
   let view = views.get(container);
@@ -725,6 +727,9 @@ async function render(container, { trees = [], plots = [], water = [], arranging
   }
   if (!arranging) plots.forEach(([q, r]) => place(k.tile(q, r, { life: true }), q, r)); // empty plots waiting for the next harvests
   const shown = trees.filter((t) => Number.isInteger(t.q) && Number.isInteger(t.r));
+  view.gifts = new Map();
+  const planted = new Set(shown.map(t => t.q + "," + t.r));
+  if (growingTree) planted.add("0,0");
   shown.forEach((t) => {
     const tile = place(k.tile(t.q, t.r, { life: false }), t.q, t.r);
     tile.userData.pick = { kind: "tree", harvestNumber: t.harvestNumber };
@@ -741,8 +746,37 @@ async function render(container, { trees = [], plots = [], water = [], arranging
     } else if (arranging && selected == null) {
       tile.add(outline(TAPPABLE_OUTLINE)); // you can pick this one up
     }
+    if (!arranging && t.gift) {
+      const model = k.gift(t.gift);
+      const dress = tile.getObjectByName("dress");
+      const spot = dress?.children.find(c => c.name.endsWith("_spot"));
+      if (model && spot) {
+        // Turn the reserved clearing towards the viewer, past any foreground canopy.
+        const behind = planted.has(t.q + "," + (t.r - 1));
+        const side = t.q < 0 ? -1 : 1;
+        const anchor = new THREE.Group();
+        anchor.position.set(side * (behind ? 1.115 : .76), spot.position.y, behind ? -.09 : .64);
+        dress.rotation.y = Math.atan2(anchor.position.x, anchor.position.z) - Math.atan2(spot.position.x, spot.position.z);
+        const kind = t.gift === "bunny" ? "rabbit" : t.gift;
+        const native = ["rabbit", "fox", "deer"].includes(kind);
+        model.rotation.y = native ? -Math.PI / 2 - side * .77 : -side * .23;
+        if (native || ["hedgehog", "owl", "peacock"].includes(kind)) {
+          model.userData.critter = { kind, phase: t.num * 1.37, size: model.scale.y };
+        }
+        anchor.add(model);
+        tile.add(anchor);
+        anchor.visible = showGifts;
+        anchor.updateWorldMatrix(true, true);
+        const center = new THREE.Box3().setFromObject(model).getCenter(new THREE.Vector3());
+        view.gifts.set(t.harvestNumber, { anchor, center });
+      }
+    }
     const tree = k.tree(t);
-    tree.scale.setScalar(TREE_SCALE);
+    // Leave a sight line to gifts in the row behind this canopy.
+    const inFront = planted.has(t.q + "," + (t.r + 1)) ||
+      planted.has((t.q - 1) + "," + (t.r + 1)) || planted.has((t.q + 1) + "," + t.r);
+    const spread = inFront ? .84 : 1;
+    tree.scale.set(spread, 1, spread).multiplyScalar(TREE_SCALE);
     tree.rotation.y = ((t.num * 53) % 360) * (Math.PI / 180); // each tree faces its own way
     tree.userData.label = t.label;
     tile.add(tree);
@@ -805,9 +839,10 @@ function pickAt(view, clientX, clientY) {
   const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
   const ray = new THREE.Raycaster();
   ray.setFromCamera(ndc, view.camera);
-  for (const hit of ray.intersectObject(view.world, true)) {
+  hits: for (const hit of ray.intersectObject(view.world, true)) {
     if (!hit.object.isMesh) continue;
     for (let o = hit.object; o; o = o.parent) {
+      if (!o.visible) continue hits;
       if (o.userData.pick) return o.userData.pick;
     }
   }
@@ -858,6 +893,10 @@ function fit(container, view) {
   const l = project(new THREE.Vector3(-1.5, top, 0)), r = project(new THREE.Vector3(1.5, top, 0));
   if (view.onAnchor) view.onAnchor({
     x: c.x, y: c.y, hexWidth: r.x - l.x,
+    giftPosition: n => {
+      const gift = view.gifts.get(n);
+      return gift && project(gift.center);
+    },
     tilePosition: (q, r) => project(hexToWorld(q, r).setY(top)),
   });
 }
@@ -866,4 +905,11 @@ function draw(view) {
   view.renderer.render(view.scene, view.camera);
 }
 
-window.Forest3D = { render, replayGrowth, supported: webglAvailable };
+function setGiftsVisible(container, visible) {
+  const view = views.get(container);
+  if (!view?.gifts) return;
+  for (const { anchor } of view.gifts.values()) anchor.visible = visible;
+  draw(view);
+}
+
+window.Forest3D = { render, setGiftsVisible, replayGrowth, supported: webglAvailable };

@@ -1333,7 +1333,8 @@
       if (!F) throw new Error("WebGL not available");
       if (layout !== currentTreeLayout) return;
       return F.render(forest3dStage, {
-        trees,
+        trees: trees.map(t => ({ ...t, gift: giftFor(s.data, t.harvestNumber)?.type })),
+        showGifts: s.showGifts,
         plots: nextPlots(trees, 4 - trees.length, water),
         water,
         arranging: s.arranging,
@@ -1350,7 +1351,7 @@
           if (s.arranging) pickInForest(pick);
           else if (pick.kind === "tree") showGift(pick.harvestNumber);
         },
-        onAnchor: ({ x, y, hexWidth, tilePosition }) => {
+        onAnchor: ({ x, y, hexWidth, tilePosition, giftPosition }) => {
           if (currentTreeLayout !== layout) return; // a newer render owns the scene now
           layout.baseCenterPx = x;
           layout.treeBottom = s.canvasHeight - y;
@@ -1358,7 +1359,7 @@
           layout.frontWidth = trees.length || s.data.stage.index >= 3
             ? hexWidth * 0.54 : Math.min(110, hexWidth * 0.8);
           sizeCurrentTree(layout.lastStage ?? s.data.stage.index);
-          renderMapButtons(trees, water, targets, tilePosition, hexWidth);
+          renderMapButtons(trees, water, targets, tilePosition, hexWidth, giftPosition);
         },
       });
     });
@@ -1407,6 +1408,7 @@
   function displayPins(visible) {
     const s = forest3d;
     s.showGifts = visible;
+    window.Forest3D?.setGiftsVisible(forest3dStage, visible);
     s.mapButtons.hidden = !visible;
     const toggle = s.controls.querySelector(".gift-toggle");
     toggle.textContent = visible ? "Hide gifts" : "Show gifts";
@@ -1429,7 +1431,7 @@
 
   // Real buttons follow the projected hexes, including at high zoom.
   // The canvas still handles taps on the rest of each tree and tile.
-  function renderMapButtons(trees, water, targets, position, width) {
+  function renderMapButtons(trees, water, targets, position, width, giftPosition) {
     const s = forest3d;
     const layer = s.mapButtons;
     const active = document.activeElement;
@@ -1439,23 +1441,22 @@
     layer.inert = false;
     layer.style.height = s.canvasHeight + "px";
     const size = Math.min(34, Math.max(22, width * (s.arranging ? 0.37 : 0.26)));
-    const giftSize = Math.min(50, Math.max(18, width * .31));
-    function add(q, r, pick, label, art, offset = 0, dx = 0, hitSize = size) {
+    const giftSize = Math.min(48, Math.max(32, width * .31));
+    function add(q, r, pick, label, art, offset = 0, point = position(q, r), hitSize = size) {
       const btn = document.createElement("button");
-      const { x, y } = position(q, r);
+      const { x, y } = point;
       btn.type = "button";
       btn.className = "map-pin " + pick.kind;
       btn.dataset.mapKey = label;
       btn.title = label;
       btn.setAttribute("aria-label", label);
-      btn.style.cssText = `left:${x + dx}px;top:${y + offset}px;width:${hitSize}px;height:${hitSize}px`;
+      btn.style.cssText = `left:${x}px;top:${y + offset}px;width:${hitSize}px;height:${hitSize}px`;
       btn.innerHTML = art;
       btn.onclick = () => s.arranging ? pickInForest(pick) : showGift(pick.harvestNumber);
       layer.append(btn);
       if (focused === label) btn.focus({ preventScroll: true });
       return btn;
     }
-    const planted = new Set(trees.map(({ q, r }) => q + "," + r));
     for (const { q, r, harvestNumber: n } of trees) {
       if (!Number.isInteger(q)) continue;
       const gift = giftFor(s.data, n);
@@ -1463,17 +1464,12 @@
       const label = s.arranging ? (selected ? "Put back tree " + n : s.selected ? "Swap with tree " + n : "Move tree " + n)
         : "Tree " + n + (gift ? " · " + gift.label : "");
       const pick = { kind: "tree", harvestNumber: n };
-      const grounded = !s.arranging && gift && window.Art.hasCritter(gift.type);
-      // Leave room for the canopy of the next tree towards the camera.
-      const behindTree = planted.has(q + "," + (r - 1));
-      const side = (q < 0 ? -1 : 1) * (behindTree ? .345 : .26);
-      const depth = behindTree ? .065 : .13;
-      // The shadow sits at y=37 in the 40-unit illustration. Anchor it to the grass beside the trunk.
-      const pin = grounded
-        ? add(q, r, pick, label, window.Art.critter(gift.type, giftSize),
-            width * depth - giftSize * 17 / 40, width * side, Math.max(32, giftSize))
+      // Keep a keyboard and touch target over the mesh, including on small screens.
+      const point = !s.arranging && giftPosition(n);
+      const pin = point
+        ? add(q, r, pick, label, "", 0, point, giftSize)
         : add(q, r, pick, label, String(n), width * .16);
-      if (grounded) pin.classList.add("ground-gift");
+      if (point) pin.classList.add("ground-gift");
       pin.dataset.tree = n;
       if (Number(focusTree) === n) pin.focus({preventScroll: true});
       pin.classList.toggle("chosen", selected);

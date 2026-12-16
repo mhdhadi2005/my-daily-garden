@@ -2364,8 +2364,8 @@ details[open] .guide-chevron { transform: rotate(225deg); margin-top: 8px; }
   cursor: pointer;
 }
 .map-pin.ground-gift:is(:hover, .chosen) {
-  outline: none;
-  filter: drop-shadow(0 0 2px white) drop-shadow(0 0 3px #ee9821);
+  outline: 2px solid #fff9d6;
+  box-shadow: 0 0 8px #ee9821;
 }
 .map-pin.ground-gift:focus-visible { outline: 3px solid var(--pine); }
 .map-pin.cell { background: transparent; border: 0; box-shadow: none; color: #165775; font-size: 1.35rem; }
