@@ -128,6 +128,10 @@
     if (isRealMode) {
       document.getElementById("demo-controls").style.display = "none";
     } else {
+      if (["waiting", "broken"].includes(params.get("streakState"))) {
+        demoStreakState = params.get("streakState");
+        document.querySelectorAll("[data-state]").forEach(btn => btn.classList.toggle("active", btn.dataset.state === demoStreakState));
+      }
       setupDemoControls();
       demoFirstVisit = page && !params.has("stage") && !params.has("harvests");
       if ($demoHarvestsSlider && params.has("harvests")) {
@@ -649,8 +653,19 @@
     const streak = data.streak || 0;
     const state = data.streakState || (streak > 0 ? "lit" : "none");
     let html;
-    if (state === "waiting" && streak > 0) {
-      html = `<strong>Keep your streak going</strong> — click a link in today's email to make it a ${streak + 1}-day streak`;
+    const alert = document.getElementById("streak-alert");
+    const waiting = state === "waiting" && streak > 0;
+    const reminder = `Click a link in today’s newsletter to extend your streak to ${streak + 1} days.`;
+    if (alert) {
+      alert.hidden = !waiting;
+      document.getElementById("streak-message").textContent = waiting ? reminder : "";
+      if (waiting) {
+        $streakHint.hidden = true;
+        return;
+      }
+    }
+    if (waiting) {
+      html = `<strong>Keep your streak going!</strong> ${reminder}`;
     } else if (state === "broken") {
       html = `<strong>Your streak ended.</strong> Click a link in today’s email to start a new one.`;
     } else if (streak > 0) {
@@ -737,7 +752,7 @@
       const intro = page.querySelector(".app-subtitle");
       intro.textContent = data.canHarvest ? "Your tree is ready. Harvest it to grow your forest and collect a gift."
         : "Your garden grows when you open a 10almonds email or click a link inside.";
-      $streakHint.hidden = isNewReader;
+      $streakHint.hidden = isNewReader || data.streakState === "waiting" && data.streak > 0;
     }
     if (data.streak >= 3) {
       $statStreak.classList.add("streak-active");
@@ -824,6 +839,8 @@
 
   // ── Points Guide ──
   function renderPointGuide(pointValues) {
+    const goal = document.getElementById("harvest-goal");
+    if (goal && window.AlmondTree) goal.textContent = window.AlmondTree.stages.at(-1).need.toLocaleString();
     if (!pointValues) return;
     const $open = document.getElementById("guide-pts-open");
     const $click = document.getElementById("guide-pts-click");
@@ -831,7 +848,7 @@
     const $purchase = document.getElementById("guide-pts-purchase");
     if ($click && pointValues.dailyClickCap) {
       $click.previousElementSibling.querySelector(".point-guide-note").textContent =
-        `Up to ${pointValues.dailyClickCap} links a day. One click keeps your streak going.`;
+        `Your first ${pointValues.dailyClickCap} tracked clicks each day earn points.`;
       page.querySelector(".reward-help").textContent =
         `Each link that earns points can also unlock a collectible. Collectibles don’t change your score.`;
     }
@@ -1384,7 +1401,7 @@
           if (s.arranging) pickInForest(pick);
           else if (pick.kind === "tree") showGift(pick.harvestNumber);
         },
-        onAnchor: ({ x, y, crownY, hexWidth, tilePosition, giftPosition }) => {
+        onAnchor: ({ x, y, crownY, hexWidth, tilePosition, giftPosition, orbit }) => {
           if (currentTreeLayout !== layout) return; // a newer render owns the scene now
           layout.baseCenterPx = x;
           layout.crownHeight = crownY == null ? null : y - crownY;
@@ -1393,7 +1410,25 @@
           layout.frontWidth = trees.length || s.data.stage.index >= 3
             ? hexWidth * 0.54 : Math.min(110, hexWidth * 0.8);
           sizeCurrentTree(layout.lastStage ?? s.data.stage.index);
-          renderMapButtons(trees, water, targets, tilePosition, hexWidth, giftPosition);
+          if (orbit) {
+            // Keep focus, selection and pointer capture intact while the camera moves.
+            for (const pin of s.mapButtons.children) {
+              const n = Number(pin.dataset.tree);
+              const point = giftPosition(n);
+              if (point) {
+                const size = Math.min(48, Math.max(32, hexWidth * .31));
+                pin.style.width = pin.style.height = size + "px";
+                pin.style.left = point.x + "px";
+                pin.style.top = point.y + "px";
+              } else {
+                const tree = trees.find(t => t.harvestNumber === n);
+                if (!tree) continue;
+                const tile = tilePosition(tree.q, tree.r);
+                pin.style.left = tile.x + "px";
+                pin.style.top = (tile.y + hexWidth * .16) + "px";
+              }
+            }
+          } else renderMapButtons(trees, water, targets, tilePosition, hexWidth, giftPosition);
         },
       });
     });
@@ -1543,13 +1578,32 @@
     $gardenBackdrop.classList.toggle("editing", s.arranging);
     page?.classList.toggle("editing-forest", s.arranging);
     for (const link of document.querySelectorAll(".gift-row button")) link.disabled = s.arranging;
-    if (!trees.length) { s.controls.innerHTML = ""; return; }
     if (!s.arranging) {
       s.controls.onclick = null;
-      s.controls.innerHTML = '<div class="forest-actions"><button type="button" class="forest-arrange-btn">Edit your forest</button><button type="button" class="gift-toggle"></button></div><div class="tree-detail" role="status" hidden></div>';
+      s.controls.innerHTML = `
+        <div class="orbit-tools" role="group" aria-label="Forest view">
+          <button type="button" data-turn="-1" aria-label="Rotate forest left" title="Rotate left">↶</button>
+          <span>Drag to rotate</span>
+          <button type="button" data-turn="1" aria-label="Rotate forest right" title="Rotate right">↷</button>
+          <button type="button" class="reset-angle">Reset view</button>
+        </div>
+        ${trees.length ? '<div class="forest-actions"><button type="button" class="forest-arrange-btn">Edit your forest</button><button type="button" class="gift-toggle"></button></div><div class="tree-detail" role="status" hidden></div>' : ''}`;
+      const turn = (x, y) => window.Forest3D?.turn(forest3dStage, x, y);
+      const orbit = s.controls.querySelector(".orbit-tools");
+      orbit.onclick = event => {
+        const button = event.target.closest("button");
+        if (button) turn(button.dataset.turn ? Number(button.dataset.turn) * Math.PI / 6 : null);
+      };
+      orbit.onkeydown = event => {
+        const keys = { ArrowLeft: [-.25, 0], ArrowRight: [.25, 0], ArrowUp: [0, .12], ArrowDown: [0, -.12], Home: [null] };
+        if (!keys[event.key]) return;
+        event.preventDefault();
+        turn(...keys[event.key]);
+      };
+      if (!trees.length) return;
       s.controls.querySelector(".gift-toggle").onclick = () => displayPins(!s.showGifts);
       displayPins(s.showGifts);
-      s.controls.querySelector("button").onclick = () => {
+      s.controls.querySelector(".forest-arrange-btn").onclick = () => {
         s.arranging = true;
         s.mapButtons.hidden = false;
         $growthReplay.hidden = true;
@@ -1608,7 +1662,7 @@
         return renderArrangeControls(trees, water, targets);
       }
       drawForest3D();
-      if (key === "done") s.controls.querySelector("button").focus({preventScroll: true});
+      if (key === "done") s.controls.querySelector(".forest-arrange-btn").focus({preventScroll: true});
     };
     if (focus) s.controls.querySelector(`[data-action="${focus}"]`)?.focus({ preventScroll: true });
   }

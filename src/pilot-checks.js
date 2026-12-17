@@ -80,6 +80,24 @@ const garden = (base, p, pass, options = {}) =>
 
     section("1. Private garden access");
     const exchange = (token) => fetch(`${A.base}/api/garden/session`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) }).then(json);
+    // A personal garden URL only affects the streak if the newsletter reports the click.
+    const visitor = "sub_00000000-0000-4000-8000-0000000000c3";
+    await hook("open", { subscriber_id: visitor, email: "reader@example.com" });
+    const visitorPass = (await exchange(tokenOf(visitor))).body.pass;
+    const visit = await garden(A.base, "me", visitorPass);
+    await garden(A.base, "me/viewed", visitorPass, { method: "POST" });
+    const refreshed = await garden(A.base, "me", visitorPass);
+    check("email opens and garden visits alone do not start a streak",
+      visit.body.streak === 0 && refreshed.body.streak === 0 && refreshed.body.countedClicksToday === 0);
+    await hook("click", { subscriber_id: visitor, link_url: "https://garden.example.org/#t=demo", link_id: "garden" });
+    const tracked = await garden(A.base, "me", visitorPass);
+    check("a tracked newsletter link to the garden earns click points and starts a streak",
+      tracked.body.streak === 1 && tracked.body.countedClicksToday === 1 &&
+      tracked.body.points === visit.body.points + tracked.body.pointValues.click);
+    await hook("click", { subscriber_id: visitor, link_url: "https://10almonds.com/article", link_id: "article" });
+    const article = await garden(A.base, "me", visitorPass);
+    check("an article click on the same day does not advance the streak twice",
+      article.body.streak === 1 && article.body.countedClicksToday === 2);
     const alicePass = (await exchange(tokenOf(ALICE))).body.pass;
     const bobPass = (await exchange(tokenOf(BOB))).body.pass;
     check("each reader's personal newsletter link gives them a pass", /^p1\./.test(alicePass || "") && /^p1\./.test(bobPass || ""));

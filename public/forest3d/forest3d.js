@@ -670,19 +670,8 @@ async function render(container, { trees = [], showGifts = true, plots = [], wat
     view = { renderer, scene, key, camera: new THREE.OrthographicCamera(), world: null, sky: null, sway: [], ripples: [], foam: [], critters: [], birds: [], visible: true, frame: 0 };
     views.set(container, view);
 
-    // A tap (not a drag or scroll) picks whatever tile is under the finger.
-    const canvas = renderer.domElement;
-    let down = null;
-    canvas.addEventListener("pointerdown", (e) => { down = { x: e.clientX, y: e.clientY }; });
-    canvas.addEventListener("pointercancel", () => { down = null; });
-    canvas.addEventListener("pointerup", (e) => {
-      if (!down || !view.onPick) return;
-      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-      down = null;
-      if (moved > 10) return;
-      view.onPick(pickAt(view, e.clientX, e.clientY));
-    });
-
+    view.yaw = 0;
+    view.pitch = DEFAULT_PITCH;
     // Draw only while on screen; a hidden page or scrolled-away forest costs nothing.
     new IntersectionObserver(([e]) => { view.visible = e.isIntersecting; }).observe(container);
     new ResizeObserver(() => { fit(container, view); draw(view); }).observe(container);
@@ -823,11 +812,18 @@ async function render(container, { trees = [], showGifts = true, plots = [], wat
   view.scene.add(world);
   view.world = world;
   view.onAnchor = onAnchor;
+  view.bounds = new THREE.Box3().setFromObject(world);
+  // Frame each tile separately on angled views so empty corners don't shrink the island.
+  view.tiles = world.children.map(tile => new THREE.Box3().setFromObject(tile)).filter(box => !box.isEmpty());
+  if (container.parentElement !== view.surface) {
+    view.surface = container.parentElement;
+    bindOrbit(container, view);
+  }
   view.onPick = onPick;
   view.arranging = arranging;
   // Keep the camera steady when the blue spaces become a smaller set of gold ones.
   view.frameCells = frameCells;
-  view.renderer.domElement.style.cursor = arranging || shown.length ? "pointer" : "";
+  view.renderer.domElement.style.cursor = arranging ? "pointer" : "";
 
   const extent = 16; // the shadow camera covers the largest forest (ring 5)
   view.key.position.set(-extent, extent * 1.8, extent);
@@ -841,6 +837,65 @@ async function render(container, { trees = [], showGifts = true, plots = [], wat
   fit(container, view);
   animate(view, performance.now()); // posed even where motion is switched off
   draw(view);
+}
+
+const DEFAULT_PITCH = Math.atan2(10, 12.5);
+
+function turn(container, horizontal, vertical = 0) {
+  const view = views.get(container);
+  if (!view?.world || view.arranging) return;
+  if (horizontal == null) {
+    view.yaw = 0;
+    view.pitch = DEFAULT_PITCH;
+  } else {
+    view.yaw = (view.yaw + horizontal) % (2 * Math.PI);
+    view.pitch = THREE.MathUtils.clamp(view.pitch + vertical, .38, 1.23);
+  }
+  fit(container, view, true);
+  draw(view);
+}
+
+function bindOrbit(container, view) {
+  const surface = view.surface;
+  let down = null;
+  function end() {
+    down = null;
+    surface.classList.remove("turning");
+  }
+  surface.addEventListener("pointerdown", event => {
+    if (event.button !== 0 || !event.isPrimary) return;
+    down = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false,
+      button: event.target.closest("button"), editing: view.arranging };
+  });
+  function move(event) {
+    if (!down || down.id !== event.pointerId || down.editing !== view.arranging) return;
+    const dx = event.clientX - down.x, dy = event.clientY - down.y;
+    if (!down.dragging && Math.hypot(dx, dy) < 7) return;
+    if (!down.dragging) {
+      down.dragging = true;
+      if (view.arranging) return;
+      surface.classList.add("turning");
+      if (event.type === "pointermove") surface.setPointerCapture(event.pointerId);
+    }
+    if (view.arranging) return;
+    down.x = event.clientX;
+    down.y = event.clientY;
+    const scale = Math.PI / Math.max(240, surface.clientWidth * .72);
+    turn(container, -dx * scale, dy * .005);
+  }
+  surface.addEventListener("pointermove", move);
+  surface.addEventListener("pointerup", event => {
+    if (down?.id !== event.pointerId) return;
+    move(event);
+    const tap = !down.dragging && !down.button && down.editing === view.arranging;
+    end();
+    if (tap) view.onPick?.(pickAt(view, event.clientX, event.clientY));
+  });
+  surface.addEventListener("pointercancel", end);
+  surface.addEventListener("lostpointercapture", end);
+  surface.addEventListener("pointerleave", e => {
+    if (down && !surface.hasPointerCapture(e.pointerId)) end();
+  });
 }
 
 // What a tap at (clientX, clientY) lands on: the nearest solid thing under the
@@ -866,16 +921,16 @@ function pickAt(view, clientX, clientY) {
 // Frame every tile (and tree tops) in the canvas, front-on and slightly from above.
 // While arranging, the camera looks down more steeply, so a tree's canopy
 // doesn't hide the spots right behind it.
-function fit(container, view) {
+function fit(container, view, orbit = false) {
   const width = container.clientWidth, height = container.clientHeight;
   if (!width || !height || !view.world) return;
-  view.renderer.setSize(width, height, false);
+  if (!orbit) view.renderer.setSize(width, height, false);
   const cam = view.camera;
   // Frame the forest as it really is. (It used to be mirrored across the growing
   // tree, which kept that tree in the middle but, for a forest grown off to
   // one side, left half the picture empty and drew every tree half the size.)
   // The growing tree is drawn over the canvas, so keep room round its hex.
-  const bounds = new THREE.Box3().setFromObject(view.world);
+  const bounds = view.bounds.clone();
   for (const [q, r] of view.frameCells || []) {
     const centre = hexToWorld(q, r);
     bounds.expandByPoint(new THREE.Vector3(centre.x - 1.5, 0, centre.z - 1.3));
@@ -884,12 +939,16 @@ function fit(container, view) {
   bounds.union(new THREE.Box3(new THREE.Vector3(-2.25, 0, -1.3), new THREE.Vector3(2.25, 0.2, 1.3)));
   if (view.arranging) bounds.max.y += LIFT_HEIGHT + 0.1; // room for a picked-up tile
   const centre = bounds.getCenter(new THREE.Vector3());
-  cam.position.copy(centre).add(view.arranging ? new THREE.Vector3(0, 13, 6) : new THREE.Vector3(0, 10, 12.5));
+  const yaw = view.arranging ? 0 : view.yaw;
+  const pitch = view.arranging ? Math.atan2(13, 6) : view.pitch;
+  cam.position.copy(centre).add(new THREE.Vector3().setFromSphericalCoords(24, Math.PI / 2 - pitch, yaw));
   cam.lookAt(centre);
   cam.updateMatrixWorld(true);
   const pts = [];
-  for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) {
-    pts.push(new THREE.Vector3(x, y, z).applyMatrix4(cam.matrixWorldInverse));
+  for (const box of view.arranging ? [bounds] : view.tiles) {
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      pts.push(new THREE.Vector3(x, y, z).applyMatrix4(cam.matrixWorldInverse));
+    }
   }
   const minX = Math.min(...pts.map((p) => p.x)), maxX = Math.max(...pts.map((p) => p.x));
   const minY = Math.min(...pts.map((p) => p.y)), maxY = Math.max(...pts.map((p) => p.y));
@@ -903,10 +962,9 @@ function fit(container, view) {
   // Where the centre hex's top sits on screen, and how wide one hex looks.
   const project = (v) => { const p = v.clone().project(cam); return { x: (p.x + 1) / 2 * width, y: (1 - p.y) / 2 * height }; };
   const top = 0.2;
-  const c = project(new THREE.Vector3(0, top, 0.35));
-  const l = project(new THREE.Vector3(-1.5, top, 0)), r = project(new THREE.Vector3(1.5, top, 0));
+  const c = project(new THREE.Vector3(.35 * Math.sin(yaw), top, .35 * Math.cos(yaw)));
   if (view.onAnchor) view.onAnchor({
-    x: c.x, y: c.y, hexWidth: r.x - l.x,
+    x: c.x, y: c.y, hexWidth: 3 * height / (2 * half), orbit,
     crownY: view.growing ? project(new THREE.Vector3(0, view.growing.crown, 0)).y : null,
     giftPosition: n => {
       const gift = view.gifts.get(n);
@@ -927,4 +985,4 @@ function setGiftsVisible(container, visible) {
   draw(view);
 }
 
-window.Forest3D = { render, setGiftsVisible, replayGrowth, supported: webglAvailable };
+window.Forest3D = { render, turn, setGiftsVisible, replayGrowth, supported: webglAvailable };
