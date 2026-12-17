@@ -35,33 +35,39 @@
 <main>
   <header>
     <div class="brand"><span data-icon="sprout"></span><div><small>10almonds</small>My Daily Garden</div></div>
-    <span class="demo">Animal care demo</span>
-    <button id="reset" type="button">↺ Restart</button>
+    <span class="demo">Forest friends · Demo</span>
+    <button class="bank" data-do="market" title="Visit marketplace"><span data-icon="star"></span><strong id="balance"></strong> market pts</button>
+    <button id="reset" data-do="reset">↺ Restart</button>
   </header>
   <div class="layout">
     <section class="meadow" aria-label="Animal meadow">
-      <div class="basket"><span data-icon="sprout"></span><b id="stock">0 bundles</b></div>
+      <div class="basket"><strong id="day"></strong><span data-icon="flame"></span><b id="streak"></b></div>
       <div id="scene">
         <div id="fallback">
-          <div id="trees"></div>
+          <div id="trees"></div><div id="extras"></div>
           <svg><use href="#giraffe"/></svg><svg><use href="#sheep"/></svg>
         </div>
       </div>
       <div id="reaction" aria-hidden="true"></div>
       <p id="news" role="status"></p>
     </section>
-    <section class="panel">
-      <div class="day"><small id="day">Day 1 of 3</small><div id="steps" aria-hidden="true"><i></i><i></i><i></i></div></div>
-      <h1>Forest friends</h1>
-      <p id="guide"></p>
-      <button id="action"></button>
-      <div id="friends"></div>
-      <div id="reward"><span id="butterfly"></span><div><b>Butterfly garden</b><p id="goal"></p></div></div>
+    <section class="panel" aria-label="Manage your forest">
+      <nav aria-label="Forest activities"></nav>
+      <div id="view"></div>
+      <div class="time">
+        <button data-do="next">Simulate next day →</button>
+        <button data-do="week">Skip 7 days</button>
+      </div>
     </section>
   </div>
-  <footer>Interactive preview · Uses sample emails and leaves your real garden untouched.</footer>
+  <footer id="foot">Demo only · Saves in this browser · No real emails or rewards</footer>
+  <dialog>
+    <h2 id="question"></h2>
+    <p id="explain"></p>
+    <form method="dialog"><button value="cancel">Cancel</button><button id="confirm" value="ok"></button></form>
+  </dialog>
 </main>
 <script src="artwork.js"></script>
-<script src="animals.js"></script>
+<script type="module" src="animals.js"></script>
 </body>
 </html>
